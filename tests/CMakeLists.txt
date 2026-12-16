@@ -55,6 +55,35 @@ if(TARGET nyamcufs_posix)
   add_test(NAME nyamcufs.posix COMMAND nyamcufs_posix_tests)
 endif()
 
+# --- C++ wrapper tests -----------------------------------------------------
+if(CMAKE_CXX_COMPILER_LOADED AND TARGET nyamcufs_cpp)
+  add_executable(nyamcufs_cpp_tests
+    test_cpp.cpp
+    ${NYAMCUFS_EXAMPLE_DIR}/romfs.c
+  )
+  target_link_libraries(nyamcufs_cpp_tests PRIVATE NyaMcuFs::nyamcufs_cpp)
+  target_include_directories(nyamcufs_cpp_tests PRIVATE ${NYAMCUFS_EXAMPLE_DIR})
+  set_target_properties(nyamcufs_cpp_tests PROPERTIES
+    CXX_STANDARD 11
+    CXX_STANDARD_REQUIRED YES
+    CXX_EXTENSIONS NO
+  )
+  if(NYAMCUFS_TEST_STRICT_WARNINGS)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+      target_compile_options(nyamcufs_cpp_tests PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:${NYAMCUFS_CXX_TEST_FLAGS}>
+        $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
+        $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
+      )
+    else()
+      target_compile_options(nyamcufs_cpp_tests PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:${NYAMCUFS_CXX_TEST_FLAGS}>
+      )
+    endif()
+  endif()
+  add_test(NAME nyamcufs.cpp COMMAND nyamcufs_cpp_tests)
+endif()
+
 # --- Python generator tests ------------------------------------------------
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)

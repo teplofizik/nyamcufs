@@ -93,9 +93,32 @@ if(NYAMCUFS_BUILD_POSIX)
 endif()
 
 # ---------------------------------------------------------------------------
+# C++ wrapper (header-only interface over the C core)
+# ---------------------------------------------------------------------------
+add_library(nyamcufs_cpp INTERFACE)
+add_library(NyaMcuFs::nyamcufs_cpp ALIAS nyamcufs_cpp)
+
+target_include_directories(nyamcufs_cpp
+  INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+target_link_libraries(nyamcufs_cpp INTERFACE nyamcufs)
+target_compile_features(nyamcufs_cpp INTERFACE cxx_std_11)
+
+list(APPEND NYAMCUFS_INSTALL_TARGETS nyamcufs_cpp)
+
+# ---------------------------------------------------------------------------
 # Optional tests
 # ---------------------------------------------------------------------------
 if(NYAMCUFS_BUILD_TESTS)
+  include(CheckLanguage)
+  check_language(CXX)
+  if(CMAKE_CXX_COMPILER)
+    enable_language(CXX)
+  else()
+    message(STATUS "No C++ compiler found: C++ wrapper tests are skipped")
+  endif()
   enable_testing()
   add_subdirectory(tests)
 endif()
