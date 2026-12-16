@@ -15,6 +15,7 @@ endif()
 
 option(NYAMCUFS_INSTALL "Generate install and package export rules" ${NYAMCUFS_IS_TOP_LEVEL})
 option(NYAMCUFS_BUILD_TESTS "Build unit tests (requires Python 3 for generator tests)" OFF)
+option(NYAMCUFS_BUILD_EXAMPLES "Build example programs" OFF)
 option(NYAMCUFS_BUILD_POSIX "Build the optional POSIX-style facade" ON)
 option(NYAMCUFS_POSIX_USE_ERRNO "Update errno from POSIX facade calls" ON)
 
@@ -109,18 +110,28 @@ target_compile_features(nyamcufs_cpp INTERFACE cxx_std_11)
 list(APPEND NYAMCUFS_INSTALL_TARGETS nyamcufs_cpp)
 
 # ---------------------------------------------------------------------------
-# Optional tests
+# Optional tests and examples
 # ---------------------------------------------------------------------------
+if(NYAMCUFS_BUILD_TESTS OR NYAMCUFS_BUILD_EXAMPLES)
+  if(NOT CMAKE_CXX_COMPILER_LOADED)
+    include(CheckLanguage)
+    check_language(CXX)
+    if(CMAKE_CXX_COMPILER)
+      enable_language(CXX)
+    endif()
+  endif()
+endif()
+
 if(NYAMCUFS_BUILD_TESTS)
-  include(CheckLanguage)
-  check_language(CXX)
-  if(CMAKE_CXX_COMPILER)
-    enable_language(CXX)
-  else()
+  if(NOT CMAKE_CXX_COMPILER_LOADED)
     message(STATUS "No C++ compiler found: C++ wrapper tests are skipped")
   endif()
   enable_testing()
   add_subdirectory(tests)
+endif()
+
+if(NYAMCUFS_BUILD_EXAMPLES)
+  add_subdirectory(examples)
 endif()
 
 # ---------------------------------------------------------------------------
