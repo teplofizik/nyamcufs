@@ -14,6 +14,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 option(NYAMCUFS_INSTALL "Generate install and package export rules" ${NYAMCUFS_IS_TOP_LEVEL})
+option(NYAMCUFS_BUILD_TESTS "Build unit tests (requires a Python interpreter for generator tests)" OFF)
 
 # ---------------------------------------------------------------------------
 # Core C library (ISO C99, no dynamic memory, no direct libc calls)
@@ -37,6 +38,14 @@ if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(nyamcufs PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
 elseif(MSVC)
   target_compile_options(nyamcufs PRIVATE /W4)
+endif()
+
+# ---------------------------------------------------------------------------
+# Optional tests
+# ---------------------------------------------------------------------------
+if(NYAMCUFS_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
 endif()
 
 # ---------------------------------------------------------------------------

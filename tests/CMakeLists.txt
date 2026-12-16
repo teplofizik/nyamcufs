@@ -1,0 +1,43 @@
+# Tests are built only when NYAMCUFS_BUILD_TESTS is enabled by the caller.
+
+set(NYAMCUFS_TEST_STRICT_WARNINGS OFF)
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  set(NYAMCUFS_TEST_STRICT_WARNINGS ON)
+  set(NYAMCUFS_C_TEST_FLAGS -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
+  set(NYAMCUFS_CXX_TEST_FLAGS -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
+elseif(MSVC)
+  set(NYAMCUFS_TEST_STRICT_WARNINGS ON)
+  set(NYAMCUFS_C_TEST_FLAGS /W4 /WX)
+  set(NYAMCUFS_CXX_TEST_FLAGS /W4 /WX)
+endif()
+
+set(NYAMCUFS_EXAMPLE_DIR ${PROJECT_SOURCE_DIR}/examples/short_files)
+
+# --- Core C tests ----------------------------------------------------------
+add_executable(nyamcufs_core_tests
+  test_core.c
+  ${NYAMCUFS_EXAMPLE_DIR}/romfs.c
+)
+target_link_libraries(nyamcufs_core_tests PRIVATE NyaMcuFs::nyamcufs)
+target_include_directories(nyamcufs_core_tests PRIVATE ${NYAMCUFS_EXAMPLE_DIR})
+set_target_properties(nyamcufs_core_tests PROPERTIES
+  C_STANDARD 99
+  C_STANDARD_REQUIRED YES
+  C_EXTENSIONS NO
+)
+if(NYAMCUFS_TEST_STRICT_WARNINGS)
+  target_compile_options(nyamcufs_core_tests PRIVATE ${NYAMCUFS_C_TEST_FLAGS})
+endif()
+add_test(NAME nyamcufs.core COMMAND nyamcufs_core_tests)
+
+# --- Python generator tests ------------------------------------------------
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+  add_test(
+    NAME nyamcufs.generator
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover -s ${CMAKE_CURRENT_SOURCE_DIR} -p "test_generator.py"
+    WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+  )
+else()
+  message(STATUS "Python 3 not found: generator tests are skipped")
+endif()
