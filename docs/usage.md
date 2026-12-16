@@ -1,0 +1,560 @@
+# Using and integrating NyaMcuFs
+
+This guide covers the C core, the C++ wrapper, the optional POSIX-style
+facade, the image generator, and integration into CMake and embedded builds.
+The on-image format is specified separately in [format.md](format.md).
+
+## 1. Layers and files
+
+```
+                    tools/nmfs_gen.py
+                           |
+                           v
+               const uint8_t image[] in ROM/flash
+                           |
+        +------------------+------------------+
+        |                  |                  |
+   C core (nmfs.h)    C++ wrapper       POSIX facade (optional)
+   src/nmfs.c         nmfs.hpp          src/nmfs_posix.c
+        |                  |                  |
+        +------------------+------------------+
+                     application
+```
+
+| Piece | Files | Required? |
+| --- | --- | --- |
+| C core | `include/nyamcufs/nmfs.h`, `src/nmfs.c`, `src/nmfs_format.h` | Yes |
+| C++ wrapper | `include/nyamcufs/nmfs.hpp` | Optional, header-only |
+| POSIX-style facade | `include/nyamcufs/nmfs_posix.h`, `src/nmfs_posix.c` | Optional |
+| Image generator | `tools/nmfs_gen.py` (host Python 3) | Build-time tool |
+
+The core has no dynamic allocation, no global mutable state, no direct C
+library calls, and no dependency on an RTOS. Each open file/directory handle
+is independent, so separate handles can be used from separate threads or
+interrupt contexts as long as they do not share one handle and the same
+mounted image stays alive. A single handle is not internally synchronized.
+
+The core compiles as ISO C99. The C++ wrapper requires C++11 and uses only
+`<cstddef>` and `<cstdint>`. The optional POSIX facade is ISO C99 as well.
+
+## 2. C core quick start
+
+```c
+#include "nyamcufs/nmfs.h"
+#include "my_romfs.h"   /* generated: my_romfs_data, my_romfs_size */
+
+nmfs_fs_t fs;
+nmfs_file_t file;
+char buffer[32];
+size_t got = 0;
+uint32_t position = 0;
+nmfs_status_t status;
+
+status = nmfs_fs_mount(&fs, my_romfs_data, my_romfs_size);
+if (status != NMFS_OK) {
+    /* handle nmfs_status_string(status) */
+}
+
+status = nmfs_file_open(&fs, &file, "/docs/readme.txt", NMFS_O_RDONLY);
+if (status == NMFS_OK) {
+    status = nmfs_file_size(&file, &position);
+    status = nmfs_file_read(&file, buffer, sizeof(buffer), &got);
+    status = nmfs_file_seek(&file, 0, NMFS_SEEK_SET, &position);
+    (void)nmfs_file_close(&file);
+}
+```
+
+Paths are resolved from the filesystem root; a leading `/` is optional. The
+image bytes must remain valid and unmodified for as long as the filesystem
+handle is used. The filesystem handle must outlive all files and directories
+opened from it. `nmfs_fs_unmount()` clears the handle and makes existing open
+handles return `NMFS_ERR_NOT_MOUNTED`.
+
+### 2.1 Core data structures
+
+Handles are caller-allocated so the library needs no heap. Their fields are
+implementation details; application code must only pass them to the API.
+
+| Type | Purpose | Typical size |
+| --- | --- | --- |
+| `nmfs_fs_t` | Mounted image handle: image pointer, size, root offset, header size | 16 bytes on 32-bit MCU, 24 on 64-bit host |
+| `nmfs_file_t` | Open file: filesystem pointer, data offset, size, current position | 16 bytes on 32-bit MCU, 24 on 64-bit host |
+| `nmfs_dir_t` | Directory iterator: filesystem pointer, directory block offset, next index | 12 bytes on 32-bit MCU, 16 on 64-bit host |
+| `nmfs_stat_t` | Result of `nmfs_path_stat()`: `type`, `size` | 8 bytes |
+| `nmfs_dirent_t` | Result of `nmfs_dir_read()`: `name`, `size`, `type` | pointer + 8 bytes |
+
+`nmfs_dirent_t.name` points directly into the image and is NUL-terminated.
+It remains valid while the image is alive and mounted; the pointer is not a
+copy. `size` is zero for directories.
+
+### 2.2 Core functions
+
+| Function | Behavior |
+| --- | --- |
+| `nmfs_status_string(status)` | Constant English string for logging. Never returns `NULL`. |
+| `nmfs_fs_mount(fs, image, image_size)` | Validates the header and root directory block, initializes `fs`. `image` may have any alignment. On error `fs` is cleared. |
+| `nmfs_fs_unmount(fs)` | Clears `fs`. Existing handles referring to it become `NMFS_ERR_NOT_MOUNTED`. |
+| `nmfs_path_stat(fs, path, stat)` | Resolves a path and returns type and length. |
+| `nmfs_file_open(fs, file, path, flags)` | Opens a regular file. `flags` must be `NMFS_O_RDONLY` (`0`); any other value returns `NMFS_ERR_READ_ONLY`. Opening a directory returns `NMFS_ERR_IS_DIRECTORY`. On error `file` is cleared. |
+| `nmfs_file_close(file)` | Clears a file handle. Closing an already cleared handle succeeds. |
+| `nmfs_file_read(file, buffer, capacity, bytes_read)` | Reads up to `capacity` bytes from the current position and advances it. `*bytes_read` is zeroed first. At or beyond EOF it returns `NMFS_OK` with 0 bytes. `buffer == NULL` is allowed only when `capacity == 0`. |
+| `nmfs_file_seek(file, offset, whence, new_position)` | Moves the position using `NMFS_SEEK_SET`, `NMFS_SEEK_CUR`, or `NMFS_SEEK_END`. Positions `0..UINT32_MAX` are valid, including positions past EOF; a read there returns 0. A negative or out-of-range result returns `NMFS_ERR_INVALID_ARGUMENT`. |
+| `nmfs_file_tell(file, position)` | Stores the current position. |
+| `nmfs_file_size(file, size)` | Stores the file length. |
+| `nmfs_dir_open(fs, dir, path)` | Opens a directory for iteration. A file path returns `NMFS_ERR_NOT_DIRECTORY`. |
+| `nmfs_dir_read(dir, entry)` | Returns `NMFS_OK` and fills `entry`, or `NMFS_END_OF_DIRECTORY` when done. Only real entries are returned, sorted bytewise; `.` and `..` are not stored. |
+| `nmfs_dir_rewind(dir)` | Resets the iterator to the first entry. |
+| `nmfs_dir_close(dir)` | Clears a directory iterator. Closing an already cleared handle succeeds. |
+
+Out-pointer arguments (except optional `bytes_read` behavior noted above) are
+required and must not be `NULL`. Passing `NULL` for an object pointer returns
+`NMFS_ERR_INVALID_ARGUMENT` (or `NMFS_ERR_NOT_MOUNTED` where documented above
+for an unmounted filesystem).
+
+### 2.3 Status codes
+
+| Code | Meaning |
+| --- | --- |
+| `NMFS_OK` (0) | Success. |
+| `NMFS_END_OF_DIRECTORY` (1) | Non-error end of directory from `nmfs_dir_read()`. |
+| `NMFS_ERR_INVALID_ARGUMENT` | Null pointer, bad `whence`, negative seek target, closed handle, or invalid buffer/count combination. |
+| `NMFS_ERR_NOT_MOUNTED` | `fs->image` is `NULL` (unmounted or failed mount). |
+| `NMFS_ERR_BAD_IMAGE` | Malformed image header, table, entry, offset, or length. |
+| `NMFS_ERR_UNSUPPORTED_VERSION` | Recognized magic but unknown `format_version`. |
+| `NMFS_ERR_NOT_FOUND` | Path or component does not exist. |
+| `NMFS_ERR_NOT_DIRECTORY` | A non-directory was used as a directory, or a trailing `/` was applied to a file. |
+| `NMFS_ERR_IS_DIRECTORY` | `nmfs_file_open()` was called on a directory. |
+| `NMFS_ERR_NAME_TOO_LONG` | A path component exceeds `NMFS_NAME_MAX` (255 bytes). |
+| `NMFS_ERR_PATH_TOO_DEEP` | Path resolution descended more than `NMFS_MAX_PATH_DEPTH` directories. |
+| `NMFS_ERR_READ_ONLY` | Non-read-only open flags were requested. |
+
+### 2.4 Compile-time settings
+
+| Macro | Default | Effect |
+| --- | --- | --- |
+| `NMFS_MAX_PATH_DEPTH` | `32` | Number of parent offsets kept on the resolver's local stack (`4 * value` bytes). Override when compiling `src/nmfs.c` if deeper paths are required. |
+| `NMFS_NAME_MAX` | `255u` | Fixed format limit, not intended to be overridden. |
+| `NMFS_POSIX_*` | see section 4 | Configure only the optional POSIX facade. |
+
+## 3. C++ wrapper
+
+`include/nyamcufs/nmfs.hpp` is a header-only C++11 wrapper over the C core.
+It compiles with exceptions and RTTI disabled (`-fno-exceptions -fno-rtti`),
+performs no dynamic allocation, and owns handles through destructors.
+
+```cpp
+#include "nyamcufs/nmfs.hpp"
+#include "my_romfs.h"
+
+nmfs::FileSystem fs;
+if (fs.mount(my_romfs_data) != nmfs::Status::ok) {  /* handle error */ }
+
+nmfs::File file;
+if (fs.open("/hello.txt", file) != nmfs::Status::ok) { /* ... */ }
+
+char buffer[64];
+std::size_t bytes = 0;
+file.read(buffer, sizeof(buffer), bytes);
+
+nmfs::Directory dir;
+nmfs::DirectoryEntry entry;
+bool has_entry = false;
+if (fs.open_directory("/docs", dir) == nmfs::Status::ok) {
+    while (dir.read(entry, has_entry) == nmfs::Status::ok && has_entry) {
+        /* entry.name, entry.type, entry.size */
+    }
+}
+```
+
+Key points:
+
+- `nmfs::Status` is a scoped enum mirroring `nmfs_status_t`;
+  `nmfs::to_string(status)` returns the same text as the C function.
+- `Type` is `nmfs::Type::file` or `nmfs::Type::directory`;
+  `Stat` has `type` and `size`.
+- `FileSystem::mount(const std::uint8_t (&image)[N])` is a convenience
+  overload for complete arrays such as generated images. The generated header
+  declares `extern const uint8_t <symbol>_data[N]`, so the array bound is
+  known. Use `mount(pointer, size)` for `void *` buffers or partial arrays.
+- `Directory::read(entry, has_entry)` returns `Status::ok` with
+  `has_entry == false` at end of directory. Errors return a non-ok status and
+  set `has_entry` to `false`.
+- `File` and `Directory` are move-only. Moving transfers the open handle and
+  clears the source. Destruction closes the handle if it is still open.
+- `FileSystem` is non-copyable. It must outlive any `File`/`Directory` opened
+  from it. Calling `unmount()` invalidates open handles; subsequent operations
+  return `Status::not_mounted`.
+- No exception classes or RTTI are used. All failures are returned as
+  `Status`.
+
+## 4. Optional POSIX-style facade
+
+The facade is a separate library target (`nyamcufs_posix`) over the C core.
+It is **optional**: link it only when you want POSIX-shaped calls to the ROM
+filesystem. In particular, do not link it into a hosted application that
+already uses the system libc for file access unless you intentionally want
+these calls. By default its symbols are prefixed with `nmfs_`, so even then
+they do not replace `open`, `read`, or `close`.
+
+### 4.1 Setup and state
+
+```c
+#include "nyamcufs/nmfs_posix.h"
+#include "my_romfs.h"
+
+if (nmfs_posix_mount(my_romfs_data, my_romfs_size) != 0) {
+    /* errno is set when NMFS_POSIX_USE_ERRNO is enabled */
+}
+
+int fd = nmfs_open("/hello.txt", NMFS_O_RDONLY);
+if (fd >= 0) {
+    char buffer[32];
+    nmfs_ssize_t n = nmfs_read(fd, buffer, sizeof(buffer));
+    nmfs_off_t end = nmfs_lseek(fd, 0, NMFS_SEEK_END);
+    nmfs_close(fd);
+    (void)n;
+    (void)end;
+}
+```
+
+The facade has one global mounted filesystem and fixed static tables:
+
+| Macro | Default | Meaning |
+| --- | --- | --- |
+| `NMFS_POSIX_MAX_FDS` | `8` | Number of open descriptors. |
+| `NMFS_POSIX_MAX_DIRS` | `4` | Number of simultaneously open directory streams. |
+| `NMFS_POSIX_FD_BASE` | `3` | First descriptor number returned by `open` (3 avoids 0/1/2 stdio descriptors). |
+| `NMFS_POSIX_PREFIX` | `nmfs_` | Symbol prefix for POSIX names; empty gives `open`, `read`, etc. |
+| `NMFS_POSIX_USE_ERRNO` | `1` | Set `errno` on failures. Set to `0` for freestanding builds without POSIX errno constants. |
+
+`nmfs_posix_mount(image, size)` remounts if already mounted and invalidates
+all previous descriptors and directory streams. `nmfs_posix_unmount()` closes
+everything and clears the mounted filesystem. The facade is not thread-safe;
+guard it or use the core directly for concurrent access.
+
+### 4.2 Functions
+
+With the default prefix, these are the available functions:
+
+| Function | Semantics |
+| --- | --- |
+| `nmfs_open(path, flags, ...)` | Opens a regular file read-only. Only `flags == NMFS_O_RDONLY` (`0`) is accepted; any other flags fail with `EROFS`. The variadic argument is accepted for POSIX call compatibility and ignored. |
+| `nmfs_close(fd)` | Closes a descriptor. Returns 0 or -1 (`EBADF`). |
+| `nmfs_read(fd, buffer, count)` | Returns bytes read (0 at/past EOF) or -1. `buffer == NULL` with `count == 0` is allowed. |
+| `nmfs_lseek(fd, offset, whence)` | `whence` is `NMFS_SEEK_SET`, `NMFS_SEEK_CUR`, or `NMFS_SEEK_END` (values 0, 1, 2). Returns the new offset or -1. Positions past EOF are allowed. |
+| `nmfs_fstat(fd, stat)` | Fills `nmfs_stat_t` (`type`, `size`). Returns 0 or -1. |
+| `nmfs_stat(path, stat)` | Same for a path. Returns 0 or -1. |
+| `nmfs_opendir(path)` | Returns a pointer to a static stream slot or `NULL`. |
+| `nmfs_readdir(dir)` | Yields `"."`, `".."`, then the real entries; returns `NULL` at end (without changing `errno`) or on error. |
+| `nmfs_closedir(dir)` | Closes a stream. Returns 0 or -1 (`EBADF`). |
+| `nmfs_rewinddir(dir)` | Resets a stream to `"."`. Returns `void`; invalid streams report through `errno`. |
+
+`nmfs_posix_dirent_t` contains `d_name[NMFS_NAME_MAX + 1]`, `d_size`, and
+`d_type` (`NMFS_TYPE_FILE`/`NMFS_TYPE_DIRECTORY`). The returned pointer is
+valid until the next `readdir`/`closedir` on that stream.
+
+### 4.3 errno mapping
+
+When `NMFS_POSIX_USE_ERRNO` is enabled (default), failures set `errno`:
+
+| Condition | errno |
+| --- | --- |
+| `NMFS_ERR_INVALID_ARGUMENT`, `NULL` stat argument, bad/negative seek | `EINVAL` |
+| Not mounted (`nmfs_posix_mount` not called or unmounted) | `ENODEV` |
+| Malformed/unsupported image | `EIO` |
+| Path not found | `ENOENT` |
+| Non-directory used as a directory or trailing slash on a file | `ENOTDIR` |
+| `open` on a directory | `EISDIR` |
+| Name/path component too long or too deep | `ENAMETOOLONG` |
+| Non-read-only open flags | `EROFS` |
+| Invalid/closed descriptor or directory stream | `EBADF` |
+| Descriptor or directory stream pool exhausted | `EMFILE` |
+
+End of directory is not an error and does not change `errno`. With
+`NMFS_POSIX_USE_ERRNO=0`, the facade does not include `<errno.h>` and does not
+set `errno`; return values alone report failure.
+
+### 4.4 Differences from full POSIX and prefix modes
+
+- The filesystem is read-only; there is no `write`, `unlink`, `mkdir`, etc.
+- `fstat`/`stat` fill the small `nmfs_stat_t` rather than the host's
+  `struct stat`, and there are no permission bits, owner, or timestamps.
+- The core has no working directory; every path is resolved from the image
+  root (`.`, `..`, and absolute/relative forms still work relative to root).
+- Directory streams come from a fixed static pool; `closedir` does not free
+  heap memory because nothing was allocated.
+- With the default prefix, use `nmfs_open`, `nmfs_read`, `nmfs_lseek`,
+  `nmfs_stat`, and so on. The POSIX header is self-contained and does not
+  include the host `<fcntl.h>`, `<unistd.h>`, `<dirent.h>`, or
+  `<sys/stat.h>`.
+- For bare-metal retargeting where the application expects the unprefixed
+  names, configure `NYAMCUFS_POSIX_PREFIX` to an empty string (or define
+  `NMFS_POSIX_PREFIX=`). This exports `open`, `close`, `read`, `lseek`,
+  `fstat`, `stat`, `opendir`, `readdir`, `closedir`, and `rewinddir`. In that
+  mode this header's own types are used; do not mix it with host POSIX headers
+  in the same translation unit, and verify that your C library's expected
+  calling convention/ABI matches `nmfs_ssize_t`/`nmfs_off_t` (`int64_t`).
+  If you need to plug into a hosted libc, a thin retarget layer in application
+  code calling the default `nmfs_*` functions is usually safer.
+
+## 5. Image generator
+
+`tools/nmfs_gen.py` is a standalone Python 3 script (standard library only).
+
+```text
+python tools/nmfs_gen.py <source-dir> -o <output.c> [--symbol NAME] [--raw FILE]
+
+options:
+  -o, --output PATH   output .c/.cpp/.cc/.cxx source; matching .h is written next to it
+  --symbol NAME       base C identifier, default nmfs_image
+  --raw FILE          also write the raw binary image (useful for tests/debugging)
+  --version           print generator version
+```
+
+Examples:
+
+```bash
+python tools/nmfs_gen.py assets -o generated/romfs.c --symbol my_romfs
+python tools/nmfs_gen.py assets -o generated/romfs.c --symbol my_romfs --raw build/romfs.bin
+```
+
+Generated files:
+
+- `romfs.h` declares:
+
+  ```c
+  extern const uint8_t my_romfs_data[1234];
+  extern const size_t my_romfs_size;
+  ```
+
+  with `extern "C"` guards for C++.
+- `romfs.c` defines the array and `const size_t my_romfs_size = sizeof(my_romfs_data);`.
+  The generated source is valid C and C++ (the header's `extern "C"`
+  declaration gives the definitions C linkage when compiled as C++).
+
+Generator rules:
+
+- Only regular files and directories are packed. Symbolic links and special
+  files (devices, FIFOs, sockets) are rejected with an error.
+- Names are encoded as UTF-8 and must fit in 1..255 bytes. Names that are not
+  valid UTF-8 are rejected. `/` and NUL cannot occur in names.
+- Entries are sorted by encoded name bytes; output is byte-for-byte
+  deterministic for the same tree and independent of absolute paths.
+- Empty files and empty directories are supported. Files' permissions and
+  timestamps are ignored by design.
+- The image limit is 4 GiB - 1; larger trees fail with an error.
+- Output parent directories are created as needed. Keep the output outside the
+  packed source directory so a previous generation is not packed on the next
+  run.
+
+## 6. CMake integration
+
+### 6.1 Targets and options
+
+| Target | Kind | Links |
+| --- | --- | --- |
+| `NyaMcuFs::nyamcufs` | Static C library | none |
+| `NyaMcuFs::nyamcufs_cpp` | Header-only C++11 interface | `NyaMcuFs::nyamcufs` |
+| `NyaMcuFs::nyamcufs_posix` | Optional static C library | `NyaMcuFs::nyamcufs` |
+
+`target_link_libraries(app PRIVATE NyaMcuFs::nyamcufs_cpp)` is enough to get
+both the wrapper header and the core C library. `NyaMcuFs::nyamcufs_posix`
+exists only when `NYAMCUFS_BUILD_POSIX` is `ON`.
+
+| Option / cache variable | Default | Description |
+| --- | --- | --- |
+| `NYAMCUFS_BUILD_POSIX` | `ON` | Build the optional POSIX facade target. |
+| `NYAMCUFS_POSIX_USE_ERRNO` | `ON` | Set `errno` from facade calls. |
+| `NYAMCUFS_POSIX_PREFIX` | `nmfs_` | POSIX symbol prefix; empty exports unprefixed names. |
+| `NYAMCUFS_POSIX_MAX_FDS` | `8` | Descriptor table size. |
+| `NYAMCUFS_POSIX_MAX_DIRS` | `4` | Directory stream table size. |
+| `NYAMCUFS_POSIX_FD_BASE` | `3` | First descriptor number. |
+| `NYAMCUFS_BUILD_TESTS` | `OFF` | Build and register C/C++/Python tests (needs Python 3 for generator tests). |
+| `NYAMCUFS_BUILD_EXAMPLES` | `OFF` | Build the short-files C and C++ examples. |
+| `NYAMCUFS_INSTALL` | `ON` for top-level, `OFF` as a subproject | Generate install and package export rules. |
+
+The C++ wrapper target is always created. C++ is enabled only when tests or
+examples are requested, or when the parent project already enables C++; a pure
+C embedded build does not need a C++ compiler.
+
+### 6.2 FetchContent
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(NyaMcuFs
+  GIT_REPOSITORY <repository-url>
+  GIT_TAG        v0.1.0
+  GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(NyaMcuFs)
+
+target_link_libraries(app PRIVATE NyaMcuFs::nyamcufs)
+```
+
+Options such as `NYAMCUFS_BUILD_TESTS` can be set before
+`FetchContent_MakeAvailable`; they default to OFF so the dependency does not
+add tests/examples to the parent build.
+
+### 6.3 Git submodule / add_subdirectory
+
+```bash
+git submodule add <repository-url> third_party/NyaMcuFs
+```
+
+```cmake
+add_subdirectory(third_party/NyaMcuFs)
+target_link_libraries(app PRIVATE NyaMcuFs::nyamcufs)
+```
+
+When used as a subproject, install rules are off by default. Set
+`NYAMCUFS_INSTALL ON` before `add_subdirectory` if the parent installs this
+dependency too.
+
+### 6.4 Installed package
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+cmake --install build --prefix /path/to/prefix
+```
+
+```cmake
+find_package(NyaMcuFs 0.1 CONFIG REQUIRED)
+target_link_libraries(app PRIVATE NyaMcuFs::nyamcufs)
+# optional:
+# target_link_libraries(app PRIVATE NyaMcuFs::nyamcufs_posix)
+# target_link_libraries(app PRIVATE NyaMcuFs::nyamcufs_cpp)
+```
+
+The package installs headers under `<prefix>/include/nyamcufs`, libraries
+under `<prefix>/lib`, and CMake package files under
+`<prefix>/lib/cmake/NyaMcuFs`. The package version file uses
+`SameMinorVersion` compatibility, matching the pre-1.0 policy in
+[versioning.md](versioning.md).
+
+### 6.5 Building and testing this repository
+
+```bash
+cmake -S . -B build -G Ninja \
+  -DNYAMCUFS_BUILD_TESTS=ON \
+  -DNYAMCUFS_BUILD_EXAMPLES=ON
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+CTest runs the core C tests, POSIX facade tests (when enabled), C++ wrapper
+tests (when a C++ compiler is available), and Python generator tests (when
+Python 3 is found). The example programs are `nyamcufs_example_short_files`
+and `nyamcufs_example_short_files_cpp`.
+
+## 7. Manual integration and embedded toolchains
+
+The library needs no generated configuration header. For a manual build,
+add the include directory and compile the C sources directly:
+
+- Core only: `src/nmfs.c` (plus `src/nmfs_format.h` and
+  `include/nyamcufs/nmfs.h`).
+- With POSIX facade: also compile `src/nmfs_posix.c`; both headers are in
+  `include/nyamcufs/`.
+- C++ wrapper: add `include/nyamcufs/nmfs.hpp` to the include path; nothing
+  extra to compile. Link the core.
+
+The core uses only `<stddef.h>` and `<stdint.h>` and contains no heap or
+stdio calls. The compiler may still emit calls to `memcpy`/`memset` for
+block moves/initializations at higher optimization levels; these are normally
+provided by the toolchain runtime (newlib, IAR DLIB, ARM C library, or a
+freestanding `memcpy`/`memset` implementation in the application).
+
+Place the generated image array in non-volatile memory. A plain
+`const uint8_t` array normally goes to `.rodata`; if the linker script copies
+`.rodata` to RAM, put the object into a flash section (for example with a
+linker section attribute or an object-specific section option) so it is not
+copied at startup. The core does not require any particular alignment for the
+image.
+
+### IAR Embedded Workbench
+
+1. Add `src/nmfs.c` (and optionally `src/nmfs_posix.c`) to the project; add
+   `include` to the compiler include paths. Select C99 (or newer) for C files.
+2. Use the generated `.c` resource file in the same project. It compiles as
+   C99 with IAR.
+3. If the POSIX facade is used:
+   - Keep the default `NMFS_POSIX_PREFIX=nmfs_` and call `nmfs_open`,
+     `nmfs_read`, etc., or set `NMFS_POSIX_PREFIX=` for both the library
+     source and application files to export unprefixed names.
+   - If the toolchain's `<errno.h>` does not provide POSIX errno constants,
+     define `NMFS_POSIX_USE_ERRNO=0` when compiling `nmfs_posix.c`; check
+     return values directly.
+4. To expose the image through the C library's stdio, write the usual IAR
+   low-level I/O hooks (the exact hook names and prototypes depend on the
+   DLIB configuration) and forward them to the core or facade calls. Keep
+   the ROM filesystem as the only backing store if you want all file I/O
+   served from it.
+
+### MDK-ARM (ARM Compiler 5/6)
+
+1. Add `src/nmfs.c` (and optionally `src/nmfs_posix.c`) and the `include`
+   directory to the target. Enable C99 mode for C files.
+2. Add the generated image `.c` file. `const` data is placed in read-only
+   memory; check the scatter file if you need it in a specific flash region.
+3. For C++ use, enable C++11 (or later) and add the include path; the wrapper
+   header needs no source file. `-fno-exceptions`/`--exceptions` and RTTI are
+   not required by the wrapper.
+4. For the POSIX facade, the default `nmfs_` prefix avoids clashing with the
+   ARM C library. Forward the library's retarget hooks (`_sys_open`,
+   `_sys_read`, `_sys_close`, `_sys_seek`, `_sys_flen`, etc., for microlib or
+   the standard library as configured in your project) to the facade or core.
+   If the POSIX errno constants are unavailable, compile with
+   `NMFS_POSIX_USE_ERRNO=0`.
+
+### GCC (including arm-none-eabi-gcc)
+
+```bash
+arm-none-eabi-gcc -std=c99 -Os -mcpu=cortex-m4 -mthumb \
+  -Iinclude -c src/nmfs.c
+arm-none-eabi-gcc -std=c99 -Os -mcpu=cortex-m4 -mthumb \
+  -Iinclude -DNMFS_POSIX_USE_ERRNO=0 -c src/nmfs_posix.c
+arm-none-eabi-gcc -std=c99 -Os -mcpu=cortex-m4 -mthumb \
+  -Iinclude -c generated/romfs.c
+```
+
+Link the resulting objects with the application. For newlib-based projects,
+either call `nmfs_*` directly, or implement newlib's syscall stubs (`_open`,
+`_read`, `_close`, `_lseek`, `_fstat`, etc.) in application code on top of the
+facade. `NMFS_POSIX_USE_ERRNO` can remain enabled with newlib since its
+`<errno.h>` provides the required constants.
+
+### Hosted systems
+
+On a desktop/server system that already has a filesystem, use the core (or
+C++ wrapper) and do not link the POSIX facade into libc's namespace. The
+default `nmfs_` prefix lets both layers coexist in one binary if needed, for
+example when the embedded firmware runs as a host test executable.
+
+## 8. Footprint and limits
+
+- Core data structures are fixed-size and caller-allocated (see section 2.1).
+- `nmfs_resolve()` uses a local parent stack of `4 * NMFS_MAX_PATH_DEPTH`
+  bytes (128 bytes at the default 32). No recursion or heap is used.
+- The POSIX facade adds static tables for `NMFS_POSIX_MAX_FDS` files and
+  `NMFS_POSIX_MAX_DIRS` directory streams, regardless of whether they are
+  open. Reduce these values for very small MCUs.
+- Every file operation validates offsets against the image size, so corrupt
+  images fail with an error status instead of reading out of bounds.
+- File lengths and image size are limited to 32-bit unsigned values
+  (`UINT32_MAX` bytes); the core seek API returns error for targets outside
+  `0..UINT32_MAX`.
+- Reference footprint: `arm-none-eabi-gcc` 13.2 with `-Os -mcpu=cortex-m0plus
+  -mthumb -ffreestanding` produced about 1.99 KiB of code and no static RAM
+  for `src/nmfs.c`, and about 0.9 KiB of code, no `.data`, and 1.25 KiB of
+  `.bss` for `src/nmfs_posix.c` with `NMFS_POSIX_USE_ERRNO=0` and default
+  pools. Enable `--gc-sections` to drop unused facade functions and pools.
+
+## 9. Versioning and releases
+
+The project follows Semantic Versioning 2.0.0 and keeps a human-readable
+[CHANGELOG](../CHANGELOG.md). Git tags mark releases as `vMAJOR.MINOR.PATCH`.
+The on-image format version is tracked separately from the library version:
+a library release may add APIs without changing the format, and a format
+change requires a format version bump and corresponding generator/core
+updates. See [versioning.md](versioning.md) for the full policy.
