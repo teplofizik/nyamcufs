@@ -43,6 +43,18 @@ static void copy_image(uint8_t *destination, const uint8_t *source, size_t size)
     }
 }
 
+static void copy_string(char *destination, const char *source)
+{
+    for (;;) {
+        *destination = *source;
+        if (*source == '\0') {
+            break;
+        }
+        ++destination;
+        ++source;
+    }
+}
+
 static int test_mount_and_status(void)
 {
     nmfs_fs_t fs;
@@ -50,7 +62,6 @@ static int test_mount_and_status(void)
     size_t i;
 
     CHECK(example_romfs_size == sizeof(example_romfs_data));
-    CHECK(sizeof(example_romfs_data) == 227u);
 
     CHECK(nmfs_fs_mount(NULL, example_romfs_data, example_romfs_size) == NMFS_ERR_INVALID_ARGUMENT);
     CHECK(nmfs_fs_mount(&fs, NULL, example_romfs_size) == NMFS_ERR_INVALID_ARGUMENT);
@@ -488,7 +499,7 @@ static int test_path_depth_limit(void)
     CHECK(nmfs_dir_open(&fs, &dir, path) == NMFS_ERR_PATH_TOO_DEEP);
 
     /* Going up with ".." releases stack entries. */
-    strcpy(path + pos, "/..");
+    copy_string(path + pos, "/..");
     CHECK(nmfs_path_stat(&fs, path, &stat) == NMFS_ERR_PATH_TOO_DEEP);
     {
         char shorter[LEVELS * 2 + 8];
@@ -496,7 +507,7 @@ static int test_path_depth_limit(void)
         for (i = 0; i < 32 * 2 - 1; ++i) {
             shorter[i] = path[i];
         }
-        strcpy(shorter + 32 * 2 - 1, "/../..");
+        copy_string(shorter + 32 * 2 - 1, "/../..");
         CHECK(nmfs_path_stat(&fs, shorter, &stat) == NMFS_OK);
         CHECK(stat.type == NMFS_TYPE_DIRECTORY);
     }

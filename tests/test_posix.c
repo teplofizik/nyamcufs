@@ -39,7 +39,7 @@
 
 static int test_mount_state(void)
 {
-    nmfs_stat_t stat;
+    nmfs_stat_t st;
     int fd;
     nmfs_posix_dir_t *dir;
 
@@ -48,7 +48,7 @@ static int test_mount_state(void)
     CLEAR_ERRNO();
     CHECK(posix_open("/hello.txt", NMFS_O_RDONLY) == -1);
     EXPECT_ERRNO(ENODEV);
-    CHECK(posix_stat("/hello.txt", &stat) == -1);
+    CHECK(posix_stat("/hello.txt", &st) == -1);
     EXPECT_ERRNO(ENODEV);
     CLEAR_ERRNO();
     CHECK(posix_opendir("/") == NULL);
@@ -66,7 +66,7 @@ static int test_mount_state(void)
     CHECK(dir != NULL);
     CHECK(nmfs_posix_mount(example_romfs_data, example_romfs_size) == 0);
     CLEAR_ERRNO();
-    CHECK(posix_read(fd, &stat, 1u) == -1);
+    CHECK(posix_read(fd, &st, 1u) == -1);
     EXPECT_ERRNO(EBADF);
     CLEAR_ERRNO();
     CHECK(posix_readdir(dir) == NULL);
@@ -74,42 +74,42 @@ static int test_mount_state(void)
 
     nmfs_posix_unmount();
     CLEAR_ERRNO();
-    CHECK(posix_stat("/", &stat) == -1);
+    CHECK(posix_stat("/", &st) == -1);
     EXPECT_ERRNO(ENODEV);
     return 0;
 }
 
 static int test_stat_and_paths(void)
 {
-    nmfs_stat_t stat;
+    nmfs_stat_t st;
 
     CHECK(nmfs_posix_mount(example_romfs_data, example_romfs_size) == 0);
 
-    CHECK(posix_stat("/", &stat) == 0);
-    CHECK(stat.type == NMFS_TYPE_DIRECTORY && stat.size == 0u);
-    CHECK(posix_stat("hello.txt", &stat) == 0);
-    CHECK(stat.type == NMFS_TYPE_FILE && stat.size == 17u);
-    CHECK(posix_stat("/docs/readme.txt", &stat) == 0);
-    CHECK(stat.type == NMFS_TYPE_FILE && stat.size == 11u);
-    CHECK(posix_stat("/docs", &stat) == 0);
-    CHECK(stat.type == NMFS_TYPE_DIRECTORY);
-    CHECK(posix_stat("empty.txt", &stat) == 0);
-    CHECK(stat.type == NMFS_TYPE_FILE && stat.size == 0u);
+    CHECK(posix_stat("/", &st) == 0);
+    CHECK(st.type == NMFS_TYPE_DIRECTORY && st.size == 0u);
+    CHECK(posix_stat("hello.txt", &st) == 0);
+    CHECK(st.type == NMFS_TYPE_FILE && st.size == 17u);
+    CHECK(posix_stat("/docs/readme.txt", &st) == 0);
+    CHECK(st.type == NMFS_TYPE_FILE && st.size == 11u);
+    CHECK(posix_stat("/docs", &st) == 0);
+    CHECK(st.type == NMFS_TYPE_DIRECTORY);
+    CHECK(posix_stat("empty.txt", &st) == 0);
+    CHECK(st.type == NMFS_TYPE_FILE && st.size == 0u);
 
     CLEAR_ERRNO();
-    CHECK(posix_stat("/missing", &stat) == -1);
+    CHECK(posix_stat("/missing", &st) == -1);
     EXPECT_ERRNO(ENOENT);
     CLEAR_ERRNO();
-    CHECK(posix_stat("/hello.txt/", &stat) == -1);
+    CHECK(posix_stat("/hello.txt/", &st) == -1);
     EXPECT_ERRNO(ENOTDIR);
     CLEAR_ERRNO();
-    CHECK(posix_stat("/hello.txt/child", &stat) == -1);
+    CHECK(posix_stat("/hello.txt/child", &st) == -1);
     EXPECT_ERRNO(ENOTDIR);
     CLEAR_ERRNO();
     CHECK(posix_stat("/hello.txt", NULL) == -1);
     EXPECT_ERRNO(EINVAL);
     CLEAR_ERRNO();
-    CHECK(posix_stat(NULL, &stat) == -1);
+    CHECK(posix_stat(NULL, &st) == -1);
     EXPECT_ERRNO(EINVAL);
 
     nmfs_posix_unmount();
@@ -118,7 +118,7 @@ static int test_stat_and_paths(void)
 
 static int test_file_io(void)
 {
-    nmfs_stat_t stat;
+    nmfs_stat_t st;
     uint8_t buffer[64];
     int fd;
 
@@ -151,8 +151,8 @@ static int test_file_io(void)
 
     fd = posix_open("/hello.txt", NMFS_O_RDONLY);
     CHECK(fd == NMFS_POSIX_FD_BASE);
-    CHECK(posix_fstat(fd, &stat) == 0);
-    CHECK(stat.type == NMFS_TYPE_FILE && stat.size == 17u);
+    CHECK(posix_fstat(fd, &st) == 0);
+    CHECK(st.type == NMFS_TYPE_FILE && st.size == 17u);
     CLEAR_ERRNO();
     CHECK(posix_fstat(fd, NULL) == -1);
     EXPECT_ERRNO(EINVAL);
@@ -203,7 +203,7 @@ static int test_file_io(void)
     CHECK(posix_lseek(fd, 0, NMFS_SEEK_SET) == -1);
     EXPECT_ERRNO(EBADF);
     CLEAR_ERRNO();
-    CHECK(posix_fstat(fd, &stat) == -1);
+    CHECK(posix_fstat(fd, &st) == -1);
     EXPECT_ERRNO(EBADF);
 
     CLEAR_ERRNO();
@@ -219,7 +219,7 @@ static int test_file_io(void)
     /* Empty file. */
     fd = posix_open("/empty.txt", NMFS_O_RDONLY);
     CHECK(fd >= NMFS_POSIX_FD_BASE);
-    CHECK(posix_fstat(fd, &stat) == 0 && stat.size == 0u);
+    CHECK(posix_fstat(fd, &st) == 0 && st.size == 0u);
     CHECK(posix_read(fd, buffer, sizeof(buffer)) == 0);
     CHECK(posix_lseek(fd, 0, NMFS_SEEK_END) == 0);
     CHECK(posix_close(fd) == 0);

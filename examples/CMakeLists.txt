@@ -13,10 +13,10 @@ set_target_properties(nyamcufs_example_short_files PROPERTIES
   C_STANDARD_REQUIRED YES
   C_EXTENSIONS NO
 )
-if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(nyamcufs_example_short_files PRIVATE -Wall -Wextra -Wpedantic)
-elseif(MSVC)
+if(MSVC)
   target_compile_options(nyamcufs_example_short_files PRIVATE /W4)
+elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(nyamcufs_example_short_files PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
 if(CMAKE_CXX_COMPILER_LOADED)
@@ -31,13 +31,13 @@ if(CMAKE_CXX_COMPILER_LOADED)
     CXX_STANDARD_REQUIRED YES
     CXX_EXTENSIONS NO
   )
-  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(nyamcufs_example_short_files_cpp PRIVATE
-      $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>
-    )
-  elseif(MSVC)
+  if(MSVC)
     target_compile_options(nyamcufs_example_short_files_cpp PRIVATE
       $<$<COMPILE_LANGUAGE:CXX>:/W4>
+    )
+  elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(nyamcufs_example_short_files_cpp PRIVATE
+      $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>
     )
   endif()
 endif()

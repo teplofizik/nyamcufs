@@ -1,14 +1,14 @@
 # Tests are built only when NYAMCUFS_BUILD_TESTS is enabled by the caller.
 
 set(NYAMCUFS_TEST_STRICT_WARNINGS OFF)
-if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-  set(NYAMCUFS_TEST_STRICT_WARNINGS ON)
-  set(NYAMCUFS_C_TEST_FLAGS -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
-  set(NYAMCUFS_CXX_TEST_FLAGS -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
-elseif(MSVC)
+if(MSVC)
   set(NYAMCUFS_TEST_STRICT_WARNINGS ON)
   set(NYAMCUFS_C_TEST_FLAGS /W4 /WX)
   set(NYAMCUFS_CXX_TEST_FLAGS /W4 /WX)
+elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  set(NYAMCUFS_TEST_STRICT_WARNINGS ON)
+  set(NYAMCUFS_C_TEST_FLAGS -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
+  set(NYAMCUFS_CXX_TEST_FLAGS -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
 endif()
 
 set(NYAMCUFS_EXAMPLE_DIR ${PROJECT_SOURCE_DIR}/examples/short_files)
@@ -69,15 +69,15 @@ if(CMAKE_CXX_COMPILER_LOADED AND TARGET nyamcufs_cpp)
     CXX_EXTENSIONS NO
   )
   if(NYAMCUFS_TEST_STRICT_WARNINGS)
-    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    if(MSVC)
+      target_compile_options(nyamcufs_cpp_tests PRIVATE
+        $<$<COMPILE_LANGUAGE:CXX>:${NYAMCUFS_CXX_TEST_FLAGS}>
+      )
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
       target_compile_options(nyamcufs_cpp_tests PRIVATE
         $<$<COMPILE_LANGUAGE:CXX>:${NYAMCUFS_CXX_TEST_FLAGS}>
         $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>
         $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>
-      )
-    else()
-      target_compile_options(nyamcufs_cpp_tests PRIVATE
-        $<$<COMPILE_LANGUAGE:CXX>:${NYAMCUFS_CXX_TEST_FLAGS}>
       )
     endif()
   endif()

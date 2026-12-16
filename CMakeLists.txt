@@ -52,10 +52,10 @@ set_target_properties(nyamcufs PROPERTIES
   C_EXTENSIONS NO
 )
 
-if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(nyamcufs PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
-elseif(MSVC)
+if(MSVC)
   target_compile_options(nyamcufs PRIVATE /W4)
+elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(nyamcufs PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
 endif()
 
 set(NYAMCUFS_INSTALL_TARGETS nyamcufs)
@@ -84,10 +84,10 @@ if(NYAMCUFS_BUILD_POSIX)
       "NMFS_POSIX_FD_BASE=${NYAMCUFS_POSIX_FD_BASE}"
   )
 
-  if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(nyamcufs_posix PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
-  elseif(MSVC)
+  if(MSVC)
     target_compile_options(nyamcufs_posix PRIVATE /W4)
+  elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(nyamcufs_posix PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
   endif()
 
   list(APPEND NYAMCUFS_INSTALL_TARGETS nyamcufs_posix)
