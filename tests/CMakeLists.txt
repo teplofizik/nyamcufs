@@ -30,6 +30,31 @@ if(NYAMCUFS_TEST_STRICT_WARNINGS)
 endif()
 add_test(NAME nyamcufs.core COMMAND nyamcufs_core_tests)
 
+# --- Optional POSIX facade tests -------------------------------------------
+if(TARGET nyamcufs_posix)
+  add_executable(nyamcufs_posix_tests
+    test_posix.c
+    ${NYAMCUFS_EXAMPLE_DIR}/romfs.c
+  )
+  target_link_libraries(nyamcufs_posix_tests PRIVATE NyaMcuFs::nyamcufs_posix)
+  target_include_directories(nyamcufs_posix_tests PRIVATE ${NYAMCUFS_EXAMPLE_DIR})
+  target_compile_definitions(nyamcufs_posix_tests PRIVATE
+    "NMFS_POSIX_USE_ERRNO=$<BOOL:${NYAMCUFS_POSIX_USE_ERRNO}>"
+    "NMFS_POSIX_MAX_FDS=${NYAMCUFS_POSIX_MAX_FDS}"
+    "NMFS_POSIX_MAX_DIRS=${NYAMCUFS_POSIX_MAX_DIRS}"
+    "NMFS_POSIX_FD_BASE=${NYAMCUFS_POSIX_FD_BASE}"
+  )
+  set_target_properties(nyamcufs_posix_tests PROPERTIES
+    C_STANDARD 99
+    C_STANDARD_REQUIRED YES
+    C_EXTENSIONS NO
+  )
+  if(NYAMCUFS_TEST_STRICT_WARNINGS)
+    target_compile_options(nyamcufs_posix_tests PRIVATE ${NYAMCUFS_C_TEST_FLAGS})
+  endif()
+  add_test(NAME nyamcufs.posix COMMAND nyamcufs_posix_tests)
+endif()
+
 # --- Python generator tests ------------------------------------------------
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
