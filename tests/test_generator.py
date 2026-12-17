@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 import struct
@@ -264,6 +265,53 @@ class GeneratorTests(unittest.TestCase):
                 },
             ),
         )
+
+    def test_raw_blob_and_sha256_manifest(self) -> None:
+        blob_path = EXAMPLE_DIR / "romfs.bin"
+        self.assertTrue(blob_path.is_file())
+        image = nmfs_gen.build_image(EXAMPLE_DIR / "assets")
+        self.assertEqual(blob_path.read_bytes(), image)
+        blob_hash = hashlib.sha256(image).hexdigest()
+        self.assertEqual(blob_hash, "d225a4d3d6431fa1d2c7b705c8c1e41be491b87daffdf1fb97d9f6c3be120581")
+
+        sums_text = (EXAMPLE_DIR / "SHA256SUMS").read_text(encoding="utf-8")
+        sums = {}
+        for line in sums_text.splitlines():
+            if not line.strip():
+                continue
+            match = re.fullmatch(r"([0-9a-f]{64})  (.+)", line)
+            self.assertIsNotNone(match, line)
+            sums[match.group(2)] = match.group(1)
+
+        expected_paths = {"romfs.bin"}
+        for path in (EXAMPLE_DIR / "assets").rglob("*"):
+            if path.is_file():
+                expected_paths.add(path.relative_to(EXAMPLE_DIR).as_posix())
+        self.assertEqual(set(sums), expected_paths)
+        for relative_path, digest in sums.items():
+            actual = hashlib.sha256((EXAMPLE_DIR / relative_path).read_bytes()).hexdigest()
+            self.assertEqual(actual, digest, relative_path)
+
+        contents = (EXAMPLE_DIR / "CONTENTS.md").read_text(encoding="utf-8")
+        self.assertIn(blob_hash, contents)
+        self.assertIn("| Size | 227 bytes (`0xE3`) |", contents)
+
+        tree = parse_image(image)
+
+        def check_tree(entries: dict, prefix: str) -> None:
+            for name, value in entries.items():
+                path = prefix + "/" + name.decode("utf-8")
+                if value[0] == "dir":
+                    self.assertIn("| `%s` | directory | 0 | — |" % path, contents)
+                    check_tree(value[1], path)
+                else:
+                    data = value[1]
+                    digest = hashlib.sha256(data).hexdigest()
+                    self.assertEqual(sums["assets" + path], digest, path)
+                    row = "| `%s` | file | %d | `%s` |" % (path, len(data), digest)
+                    self.assertIn(row, contents)
+
+        check_tree(tree, "")
 
 
 if __name__ == "__main__":

@@ -185,6 +185,16 @@ bytes at offset 7: Nya
 The data layout and a complete annotated hex dump of this 227-byte image are
 in [docs/format.md](docs/format.md#9-worked-example-short-files).
 
+The same bytes are committed as the raw blob `examples/short_files/romfs.bin`
+for fixed-address / externally generated image workflows.
+[`CONTENTS.md`](examples/short_files/CONTENTS.md) describes every directory and
+file in the blob with size and SHA-256 hash (including the hash of the blob
+itself), and
+[`SHA256SUMS`](examples/short_files/SHA256SUMS) lists the SHA-256 hashes of
+the blob and every source asset in `sha256sum -c` format. The generator tests
+rebuild the blob, verify all hashes, and check the description against the
+blob contents.
+
 ## CMake integration
 
 ### add_subdirectory / git submodule

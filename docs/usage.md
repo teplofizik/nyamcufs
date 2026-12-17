@@ -584,6 +584,14 @@ Three mounting options, in order of increasing independence:
 No separate `size` value has to be stored in firmware for option 3 beyond
 the `image_size` field already present in every image header.
 
+A concrete raw blob is committed as `examples/short_files/romfs.bin`. Its
+human-readable description is
+[`examples/short_files/CONTENTS.md`](../examples/short_files/CONTENTS.md),
+which lists every directory and file, sizes, and SHA-256 hashes for all files
+and for the blob itself. `examples/short_files/SHA256SUMS` contains the same
+hashes in `sha256sum -c` format for the blob and all source assets; the
+generator tests verify both files against the rebuilt image.
+
 The embedded sections below were verified with the toolchains listed.
 Compilation was checked for the C core, POSIX facade, generated image source,
 and C++ wrapper; no target binary was executed (the host CTest suite covers

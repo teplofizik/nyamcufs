@@ -288,8 +288,13 @@ Data slices:
 ```
 
 The committed C array `example_romfs_data` in `examples/short_files/romfs.c`
-contains exactly these bytes. `tests/test_generator.py` rebuilds this image
-from the source tree and checks it byte-for-byte.
+contains exactly these bytes; the same bytes are also committed as the raw
+blob `examples/short_files/romfs.bin`. Its description, including SHA-256
+hashes for all files and for the blob, is in
+`examples/short_files/CONTENTS.md` (`SHA256SUMS` is the `sha256sum -c` form
+for the blob and source assets). `tests/test_generator.py` rebuilds this
+image from the source tree, checks it byte-for-byte against both forms, and
+verifies every listed hash and table row.
 
 ## 10. Limits summary
 
