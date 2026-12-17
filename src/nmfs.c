@@ -471,15 +471,59 @@ const char *nmfs_status_string(nmfs_status_t status)
     }
 }
 
+/*
+ * Finish mounting after the magic, version, header_size and stored image size
+ * have been read. "stored_size" is the size declared by the image header.
+ */
+static nmfs_status_t nmfs_mount_finish(nmfs_fs_t *fs,
+                                       const uint8_t *bytes,
+                                       uint32_t stored_size,
+                                       uint16_t header_size)
+{
+    nmfs_fs_t candidate;
+    nmfs_size_t root_offset;
+    nmfs_status_t status;
+
+    if (stored_size < (uint32_t)NMFS_FORMAT_HEADER_SIZE ||
+        header_size < (uint16_t)NMFS_FORMAT_HEADER_SIZE ||
+        (uint32_t)header_size > stored_size) {
+        return NMFS_ERR_BAD_IMAGE;
+    }
+
+    status = nmfs_decode_size(stored_size, &candidate.image_size);
+    if (status != NMFS_OK) {
+        return status;
+    }
+
+    if (nmfs_load_u32(bytes + NMFS_FMT_OFF_FLAGS) != 0u ||
+        nmfs_load_u32(bytes + NMFS_FMT_OFF_RESERVED) != 0u) {
+        return NMFS_ERR_BAD_IMAGE;
+    }
+
+    status = nmfs_load_size(bytes + NMFS_FMT_OFF_ROOT_DIR, &root_offset);
+    if (status != NMFS_OK) {
+        return status;
+    }
+
+    candidate.image = bytes;
+    candidate.root_dir_offset = root_offset;
+    candidate.header_size = (nmfs_size_t)header_size;
+
+    status = nmfs_dir_info(&candidate, root_offset, NULL);
+    if (status != NMFS_OK) {
+        return status;
+    }
+
+    *fs = candidate;
+    return NMFS_OK;
+}
+
 nmfs_status_t nmfs_fs_mount(nmfs_fs_t *fs, const void *image, size_t image_size)
 {
     const uint8_t *bytes;
     uint16_t version;
     uint16_t header_size;
     uint32_t stored_size;
-    nmfs_size_t root_offset;
-    nmfs_fs_t candidate;
-    nmfs_status_t status;
 
     if (fs == NULL) {
         return NMFS_ERR_INVALID_ARGUMENT;
@@ -513,38 +557,49 @@ nmfs_status_t nmfs_fs_mount(nmfs_fs_t *fs, const void *image, size_t image_size)
     }
 
     header_size = nmfs_load_u16(bytes + NMFS_FMT_OFF_HEADER_SIZE);
-    if (header_size < (uint16_t)NMFS_FORMAT_HEADER_SIZE ||
-        (uint32_t)header_size > (uint32_t)image_size) {
-        return NMFS_ERR_BAD_IMAGE;
-    }
-
     stored_size = nmfs_load_u32(bytes + NMFS_FMT_OFF_IMAGE_SIZE);
     if (stored_size != (uint32_t)image_size) {
         return NMFS_ERR_BAD_IMAGE;
     }
 
-    if (nmfs_load_u32(bytes + NMFS_FMT_OFF_FLAGS) != 0u ||
-        nmfs_load_u32(bytes + NMFS_FMT_OFF_RESERVED) != 0u) {
+    return nmfs_mount_finish(fs, bytes, stored_size, header_size);
+}
+
+nmfs_status_t nmfs_fs_mount_blob(nmfs_fs_t *fs, const void *image)
+{
+    const uint8_t *bytes;
+    uint16_t version;
+    uint16_t header_size;
+    uint32_t stored_size;
+
+    if (fs == NULL) {
+        return NMFS_ERR_INVALID_ARGUMENT;
+    }
+    nmfs_fs_clear(fs);
+
+    if (image == NULL) {
+        return NMFS_ERR_INVALID_ARGUMENT;
+    }
+
+    /* The caller guarantees that a complete 24-byte header is mapped. */
+    bytes = (const uint8_t *)image;
+
+    if (bytes[NMFS_FMT_OFF_MAGIC] != (uint8_t)'N' ||
+        bytes[NMFS_FMT_OFF_MAGIC + 1u] != (uint8_t)'M' ||
+        bytes[NMFS_FMT_OFF_MAGIC + 2u] != (uint8_t)'F' ||
+        bytes[NMFS_FMT_OFF_MAGIC + 3u] != (uint8_t)'S') {
         return NMFS_ERR_BAD_IMAGE;
     }
 
-    status = nmfs_load_size(bytes + NMFS_FMT_OFF_ROOT_DIR, &root_offset);
-    if (status != NMFS_OK) {
-        return status;
+    version = nmfs_load_u16(bytes + NMFS_FMT_OFF_VERSION);
+    if (version != (uint16_t)NMFS_FORMAT_VERSION) {
+        return NMFS_ERR_UNSUPPORTED_VERSION;
     }
 
-    candidate.image = bytes;
-    candidate.image_size = (nmfs_size_t)image_size;
-    candidate.root_dir_offset = root_offset;
-    candidate.header_size = (nmfs_size_t)header_size;
+    header_size = nmfs_load_u16(bytes + NMFS_FMT_OFF_HEADER_SIZE);
+    stored_size = nmfs_load_u32(bytes + NMFS_FMT_OFF_IMAGE_SIZE);
 
-    status = nmfs_dir_info(&candidate, root_offset, NULL);
-    if (status != NMFS_OK) {
-        return status;
-    }
-
-    *fs = candidate;
-    return NMFS_OK;
+    return nmfs_mount_finish(fs, bytes, stored_size, header_size);
 }
 
 nmfs_status_t nmfs_fs_unmount(nmfs_fs_t *fs)

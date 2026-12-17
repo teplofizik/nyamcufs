@@ -57,6 +57,13 @@ static int test_mount_and_stat()
     CHECK(fs.unmount() == nmfs::Status::ok);
     CHECK(!fs.is_mounted());
     CHECK(fs.stat("/", stat) == nmfs::Status::not_mounted);
+
+    /* Header-driven mount for fixed-address blobs. */
+    CHECK(fs.mount_blob(nullptr) == nmfs::Status::invalid_argument);
+    CHECK(fs.mount_blob(example_romfs_data) == nmfs::Status::ok);
+    CHECK(fs.stat("/docs/readme.txt", stat) == nmfs::Status::ok);
+    CHECK(stat.type == nmfs::Type::file && stat.size == 11u);
+    CHECK(fs.unmount() == nmfs::Status::ok);
     return 0;
 }
 

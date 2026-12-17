@@ -79,6 +79,20 @@ static int test_mount_and_status(void)
     CHECK(fs.image == NULL);
     CHECK(nmfs_file_open(&fs, &(nmfs_file_t){0}, "/hello.txt", NMFS_O_RDONLY) == NMFS_ERR_NOT_MOUNTED);
 
+    /* Header-driven mount: the size comes from the image, not the caller. */
+    CHECK(nmfs_fs_mount_blob(NULL, example_romfs_data) == NMFS_ERR_INVALID_ARGUMENT);
+    CHECK(nmfs_fs_mount_blob(&fs, NULL) == NMFS_ERR_INVALID_ARGUMENT);
+    CHECK(fs.image == NULL);
+    CHECK(nmfs_fs_mount_blob(&fs, example_romfs_data) == NMFS_OK);
+    {
+        nmfs_stat_t blob_stat;
+        CHECK(nmfs_path_stat(&fs, "/hello.txt", &blob_stat) == NMFS_OK);
+        CHECK(blob_stat.type == NMFS_TYPE_FILE && blob_stat.size == 17u);
+        CHECK(nmfs_path_stat(&fs, "/docs/notes/note.txt", &blob_stat) == NMFS_OK);
+        CHECK(blob_stat.type == NMFS_TYPE_FILE && blob_stat.size == 4u);
+    }
+    CHECK(nmfs_fs_unmount(&fs) == NMFS_OK);
+
     /* Corrupt copies of the header must be rejected. */
     copy_image(image, example_romfs_data, sizeof(image));
     image[0] = 'X';
@@ -125,6 +139,32 @@ static int test_mount_and_status(void)
     copy_image(image, example_romfs_data, sizeof(image));
     put_u32(image + 28, 1u);
     CHECK(nmfs_fs_mount(&fs, image, sizeof(image)) == NMFS_ERR_BAD_IMAGE);
+
+    /* Header-driven mount validates the same fields against the declared size. */
+    copy_image(image, example_romfs_data, sizeof(image));
+    image[0] = 'X';
+    CHECK(nmfs_fs_mount_blob(&fs, image) == NMFS_ERR_BAD_IMAGE);
+    copy_image(image, example_romfs_data, sizeof(image));
+    put_u16(image + 4, 2u);
+    CHECK(nmfs_fs_mount_blob(&fs, image) == NMFS_ERR_UNSUPPORTED_VERSION);
+    copy_image(image, example_romfs_data, sizeof(image));
+    put_u16(image + 6, 23u);
+    CHECK(nmfs_fs_mount_blob(&fs, image) == NMFS_ERR_BAD_IMAGE);
+    copy_image(image, example_romfs_data, sizeof(image));
+    put_u32(image + 8, 32u);
+    CHECK(nmfs_fs_mount_blob(&fs, image) == NMFS_ERR_BAD_IMAGE);
+    copy_image(image, example_romfs_data, sizeof(image));
+    put_u32(image + 8, 0u);
+    CHECK(nmfs_fs_mount_blob(&fs, image) == NMFS_ERR_BAD_IMAGE);
+    copy_image(image, example_romfs_data, sizeof(image));
+    put_u32(image + 16, 1u);
+    CHECK(nmfs_fs_mount_blob(&fs, image) == NMFS_ERR_BAD_IMAGE);
+#if NMFS_SIZE_BITS == 16
+    copy_image(image, example_romfs_data, sizeof(image));
+    put_u32(image + 8, 0x10000u);
+    CHECK(nmfs_fs_mount_blob(&fs, image) == NMFS_ERR_BAD_IMAGE);
+#endif
+    CHECK(fs.image == NULL);
 
     /* Mounting an unaligned copy must work too. */
     {

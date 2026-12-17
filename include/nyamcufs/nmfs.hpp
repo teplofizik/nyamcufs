@@ -98,6 +98,15 @@ public:
         return mount(image, N);
     }
 
+    /*
+     * Mount a complete self-describing blob without passing its length.
+     * The length is read from the image header; see nmfs_fs_mount_blob().
+     */
+    Status mount_blob(const void *image) noexcept
+    {
+        return detail::to_status(nmfs_fs_mount_blob(&fs_, image));
+    }
+
     Status unmount() noexcept
     {
         return detail::to_status(nmfs_fs_unmount(&fs_));

@@ -165,6 +165,20 @@ const char *nmfs_status_string(nmfs_status_t status);
  */
 nmfs_status_t nmfs_fs_mount(nmfs_fs_t *fs, const void *image, size_t image_size);
 
+/*
+ * Mount a complete self-describing blob whose length is taken from the
+ * header's image_size field. Use this when the image is placed in firmware at
+ * a fixed address or linker section and no separate length is available at
+ * the call site.
+ *
+ * The caller must guarantee that at least a full 24-byte header and all bytes
+ * declared by header.image_size are mapped contiguously at "image". Unlike
+ * nmfs_fs_mount(), this function cannot detect a truncated buffer; it still
+ * validates all offsets, lengths, and (on 16-bit builds) that the declared
+ * size fits nmfs_size_t.
+ */
+nmfs_status_t nmfs_fs_mount_blob(nmfs_fs_t *fs, const void *image);
+
 /* Clear a filesystem handle. Open files and directories must not be used afterwards. */
 nmfs_status_t nmfs_fs_unmount(nmfs_fs_t *fs);
 
