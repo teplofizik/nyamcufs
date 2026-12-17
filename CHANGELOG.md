@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The on-image format has a separate version documented in
 [docs/format.md](docs/format.md).
 
+## 0.1.2 - 2026-12-17
+
+### Fixed
+
+- `nmfs_file_read()` now compares `capacity` and the remaining file length in
+  `uintmax_t` instead of casting the 32-bit remaining length to `size_t`.
+  This makes reads safe on targets with 16-bit `size_t` such as 8-bit AVR,
+  where a remaining length above 65,535 could otherwise bypass the buffer
+  limit.
+- Initialized the lookup result in `nmfs_resolve()` to avoid a false
+  `-Wmaybe-uninitialized` diagnostic from AVR-GCC 5.4 at `-Os`.
+- The C++ wrapper no longer includes `<cstddef>`/`<cstdint>` or uses
+  `std::size_t`/`std::uint*`/`std::int64_t`; it relies only on
+  `<stddef.h>`/`<stdint.h>` from `nmfs.h` and the global `size_t`, `uint32_t`,
+  and `int64_t` types. This allows `nmfs.hpp` to compile with freestanding
+  C++ toolchains that ship no libstdc++ headers (verified with AVR-G++ 5.4).
+  The underlying parameter types are unchanged.
+
+### Added
+
+- Verified compilation with additional compilers:
+  - Linaro GCC 4.9-2016.02 (4.9.4) `arm-linux-gnueabi`, including POSIX
+    facade with `errno` enabled and the C++11 wrapper;
+  - Atmel Studio 7 AVR-GCC/AVR-G++ 5.4.0 (`atmega328p`, 16-bit `size_t`,
+    no libstdc++ headers);
+  - MounRiver Studio II toolchains: WCH GNU Arm Embedded 9.3.1, xPack
+    RISC-V GCC 8.2.0, WCH RISC-V GCC 12.2.0, and WCH RISC-V GCC 15.2.0
+    (`rv32imac`/`ilp32`).
+- Documented commands and notes for AVR-GCC, Linaro GCC, and MounRiver
+  Studio II in `docs/usage.md`; updated the README verification matrix and
+  C++ wrapper examples (global `size_t`).
+
 ## 0.1.1 - 2026-12-17
 
 ### Added

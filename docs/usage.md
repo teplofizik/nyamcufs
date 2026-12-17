@@ -34,8 +34,11 @@ is independent, so separate handles can be used from separate threads or
 interrupt contexts as long as they do not share one handle and the same
 mounted image stays alive. A single handle is not internally synchronized.
 
-The core compiles as ISO C99. The C++ wrapper requires C++11 and uses only
-`<cstddef>` and `<cstdint>`. The optional POSIX facade is ISO C99 as well.
+The core compiles as ISO C99. The C++ wrapper requires C++11 and needs no
+C++ standard library headers: it relies only on `<stddef.h>` and `<stdint.h>`
+included through `nmfs.h`, so it also works with freestanding C++ toolchains
+such as AVR-GCC that ship no libstdc++ headers. The optional POSIX facade is
+ISO C99 as well.
 
 ## 2. C core quick start
 
@@ -153,7 +156,7 @@ nmfs::File file;
 if (fs.open("/hello.txt", file) != nmfs::Status::ok) { /* ... */ }
 
 char buffer[64];
-std::size_t bytes = 0;
+size_t bytes = 0;
 file.read(buffer, sizeof(buffer), bytes);
 
 nmfs::Directory dir;
@@ -172,7 +175,7 @@ Key points:
   `nmfs::to_string(status)` returns the same text as the C function.
 - `Type` is `nmfs::Type::file` or `nmfs::Type::directory`;
   `Stat` has `type` and `size`.
-- `FileSystem::mount(const std::uint8_t (&image)[N])` is a convenience
+- `FileSystem::mount(const uint8_t (&image)[N])` is a convenience
   overload for complete arrays such as generated images. The generated header
   declares `extern const uint8_t <symbol>_data[N]`, so the array bound is
   known. Use `mount(pointer, size)` for `void *` buffers or partial arrays.
@@ -402,7 +405,7 @@ toolchain files, in addition to full GCC/MSVC builds.
 include(FetchContent)
 FetchContent_Declare(NyaMcuFs
   GIT_REPOSITORY <repository-url>
-  GIT_TAG        v0.1.1
+  GIT_TAG        v0.1.2
   GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(NyaMcuFs)
@@ -491,7 +494,10 @@ linker section attribute or an object-specific section option) so it is not
 copied at startup. The core does not require any particular alignment for the
 image.
 
-The embedded sections below were verified with the toolchains listed. Compilation was checked for the C core, POSIX facade, generated image source, and C++ wrapper; no ARM binary was executed (the host CTest suite covers runtime behavior).
+The embedded sections below were verified with the toolchains listed.
+Compilation was checked for the C core, POSIX facade, generated image source,
+and C++ wrapper; no target binary was executed (the host CTest suite covers
+runtime behavior).
 
 ### IAR Embedded Workbench for ARM
 
@@ -590,7 +596,73 @@ set ARMCLANG=C:\Dev\Keil_v5\ARM\ARMCLANG\bin\armclang.exe
    library targets avoid CMake compile-feature tables, so ARMCC 5 configures
    and archives without errors.
 
-### GCC (including arm-none-eabi-gcc)
+### Atmel Studio 7 / AVR-GCC (8-bit AVR)
+
+Verified with the **AVR 8-bit GNU Toolchain 3.6.2 (avr-gcc/avr-g++ 5.4.0)**
+bundled with Atmel Studio 7.0, targeting `atmega328p`:
+
+```bat
+set AVR=C:\Program Files (x86)\Atmel\Studio\7.0\toolchain\avr8\avr8-gnu-toolchain\bin
+"%AVR%\avr-gcc.exe" -mmcu=atmega328p -std=c99 -Os -Wall -Wextra ^
+  -Wconversion -Wshadow -Werror -Iinclude -c src/nmfs.c
+"%AVR%\avr-gcc.exe" -mmcu=atmega328p -std=c99 -Os -Wall -Wextra ^
+  -Wconversion -Wshadow -Werror -Iinclude -DNMFS_POSIX_USE_ERRNO=0 -c src/nmfs_posix.c
+"%AVR%\avr-g++.exe" -mmcu=atmega328p -std=gnu++11 -fno-exceptions -fno-rtti -Os ^
+  -Wall -Wextra -Wconversion -Wshadow -Werror -Iinclude -c app.cpp
+```
+
+Notes for 8-bit AVR:
+
+- `size_t` is 16-bit while image offsets and lengths are 32-bit. The reader
+  compares `capacity` and remaining length in `uintmax_t`, so a file larger
+  than 64 KiB cannot cause an undersized buffer to be overrun; reads are
+  simply limited by the 16-bit `size_t` capacity.
+- The C++ wrapper includes no libstdc++ headers. It uses only `<stddef.h>`
+  and `<stdint.h>` from `nmfs.h`, so it compiles with freestanding AVR-G++
+  where `<cstddef>`/`<cstdint>` are unavailable. Wrapper types such as
+  `size_t`, `uint32_t`, and `int64_t` are in the global namespace.
+- avr-libc's `<errno.h>` defines the POSIX errno names as aliases of
+  `ENOERR` (0). The default `NMFS_POSIX_USE_ERRNO=1` therefore compiles, but
+  `errno` does not distinguish errors; check return values, or pass
+  `-DNMFS_POSIX_USE_ERRNO=0`.
+- For reference, `src/nmfs.c` compiled with `-Os` for ATmega328P produced
+  about 4.9 KiB of code and no static RAM.
+
+### MounRiver Studio II (WCH ARM and RISC-V)
+
+Verified with the toolchains bundled under MounRiver Studio II
+(`...\resources\app\resources\win32\components\WCH\Toolchain`):
+
+| Toolchain | Compiler | Target flags |
+| --- | --- | --- |
+| WCH GNU Arm Embedded 9-2020-q2-update (9.3.1) | `arm-none-eabi-gcc` / `g++` | `-mcpu=cortex-m0plus -mthumb` |
+| xPack GNU RISC-V Embedded GCC 8.2.0 | `riscv-none-embed-gcc` / `g++` | `-march=rv32imac -mabi=ilp32` |
+| WCH RISC-V GCC 12.2.0 | `riscv-wch-elf-gcc` / `g++` | `-march=rv32imac -mabi=ilp32` |
+| WCH RISC-V GCC 15.2.0 | `riscv32-wch-elf-gcc` / `g++` | `-march=rv32imac -mabi=ilp32` |
+
+```bat
+"%TOOLCHAIN%\bin\riscv-none-embed-gcc.exe" -march=rv32imac -mabi=ilp32 ^
+  -std=c99 -Os -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror ^
+  -Iinclude -c src/nmfs.c
+"%TOOLCHAIN%\bin\riscv-none-embed-gcc.exe" -march=rv32imac -mabi=ilp32 ^
+  -std=c99 -Os -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror ^
+  -Iinclude -c src/nmfs_posix.c
+"%TOOLCHAIN%\bin\riscv-none-embed-g++.exe" -march=rv32imac -mabi=ilp32 ^
+  -std=c++11 -fno-exceptions -fno-rtti -Os -Wall -Wextra -Werror ^
+  -Iinclude -c app.cpp
+```
+
+All four toolchains compiled the core, POSIX facade, generated image C
+source, and C++11 wrapper cleanly with warnings as errors. Their newlib-based
+C libraries provide the POSIX errno constants, so the facade compiled with
+the default `NMFS_POSIX_USE_ERRNO=1`. No RISC-V or ARM target was executed.
+
+### GCC (including Linaro and arm-none-eabi-gcc)
+
+Linaro GCC 4.9-2016.02 (`arm-linux-gnueabi-gcc/g++` 4.9.4, glibc target)
+compiled the core, POSIX facade with default `errno` enabled, generated image
+source, and C++11 wrapper with `-std=c99`/`-std=c++11 -fno-exceptions
+-fno-rtti`, `-pedantic`, and warnings as errors.
 
 ```bash
 arm-none-eabi-gcc -std=c99 -Os -mcpu=cortex-m4 -mthumb \

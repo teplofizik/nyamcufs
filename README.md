@@ -8,7 +8,8 @@ time and should be served from flash/ROM without a writable filesystem.
 - **C core** (ISO C99): mount, path lookup, open/close, read, seek/tell,
   file size, path stat, and directory iteration.
 - **C++ wrapper** (header-only C++11): RAII handles, scoped enums, no
-  exceptions/RTTI, no heap.
+  exceptions/RTTI, no heap, and no C++ standard library headers (works with
+  freestanding C++ such as AVR-GCC).
 - **Optional POSIX-style facade** (ISO C99): `nmfs_open`, `nmfs_close`,
   `nmfs_read`, `nmfs_lseek`, `nmfs_fstat`, `nmfs_stat`, `nmfs_opendir`,
   `nmfs_readdir`, `nmfs_closedir`, `nmfs_rewinddir`, with an optional empty
@@ -100,7 +101,7 @@ nmfs::File file;
 fs.open("/hello.txt", file);
 
 char buffer[64];
-std::size_t bytes = 0;
+size_t bytes = 0;
 file.read(buffer, sizeof(buffer), bytes);
 ```
 
@@ -189,7 +190,7 @@ target_link_libraries(app PRIVATE NyaMcuFs::nyamcufs)
 include(FetchContent)
 FetchContent_Declare(NyaMcuFs
   GIT_REPOSITORY <repository-url>
-  GIT_TAG        v0.1.1
+  GIT_TAG        v0.1.2
   GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(NyaMcuFs)
@@ -258,13 +259,23 @@ CTest targets:
   compilation: **IAR ARM 8.40.2.214**, **ARM Compiler 5.06 update 7
   (ARMCC)**, and **ARM Compiler 6.18 (ARMCLANG)**. For all three, the C core,
   POSIX facade, generated image C source, and the C++11 wrapper compile
-  cleanly with their warnings enabled. These toolchains' C libraries define
-  only C-standard `errno` values, so CMake automatically builds the POSIX
-  facade with `NMFS_POSIX_USE_ERRNO=0`; manual builds pass that define
-  explicitly. No ARM target execution was performed (cross-compilation only).
+  cleanly with warnings enabled. These toolchains' C libraries define only
+  C-standard `errno` values, so CMake automatically builds the POSIX facade
+  with `NMFS_POSIX_USE_ERRNO=0`; manual builds pass that define explicitly.
+- Additional cross/embedded toolchains verified by direct compilation of the
+  core, POSIX facade, generated image source, and C++11 wrapper with warnings
+  enabled:
+  - **Linaro GCC 4.9-2016.02 (4.9.4)** `arm-linux-gnueabi`, with POSIX `errno`
+    enabled;
+  - **Atmel Studio 7 AVR-GCC 5.4.0** (`avr-gcc`/`avr-g++`, ATmega328P, 16-bit
+    `size_t`, freestanding C++ without libstdc++ headers);
+  - **MounRiver Studio II**: WCH GNU Arm Embedded 9.3.1, xPack RISC-V GCC
+    8.2.0, RISC-V GCC 12.2.0, and RISC-V GCC 15.2.0 (`rv32imac`/`ilp32`,
+    newlib POSIX `errno` enabled).
 - `arm-none-eabi-gcc`/`g++` 13.2 (`-mcpu=cortex-m0plus -mthumb
   -ffreestanding`) also compiles the core, POSIX facade, and C++ wrapper.
-  Detailed notes are in
+  No target binaries were executed; the host CTest suite covers runtime
+  behavior. Detailed commands are in
   [docs/usage.md](docs/usage.md#7-manual-integration-and-embedded-toolchains).
 - The image format is little-endian on every target and does not depend on
   host endianness, struct padding, or alignment.
@@ -272,7 +283,7 @@ CTest targets:
 ## Versioning
 
 - Library and CMake package: Semantic Versioning 2.0.0; current version
-  `0.1.1`.
+  `0.1.2`.
 - On-image format: format version `1`, versioned separately.
 - Pre-1.0, minor releases may contain breaking API changes; patches remain
   compatible. The CMake package version file uses `SameMinorVersion` for this
