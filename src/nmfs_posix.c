@@ -13,6 +13,11 @@
 
 #if NMFS_POSIX_USE_ERRNO
 #include <errno.h>
+#if !defined(EBADF) || !defined(EINVAL) || !defined(EMFILE) || !defined(EIO) || \
+    !defined(ENOENT) || !defined(ENODEV) || !defined(ENOTDIR) || !defined(EISDIR) || \
+    !defined(ENAMETOOLONG) || !defined(EROFS)
+#error "NMFS_POSIX_USE_ERRNO=1 requires POSIX errno constants (EBADF, EINVAL, EMFILE, EIO, ENOENT, ENODEV, ENOTDIR, EISDIR, ENAMETOOLONG, EROFS); compile with NMFS_POSIX_USE_ERRNO=0 for toolchains that only provide C-standard errno"
+#endif
 #endif
 
 /* Compile-time configuration checks. */

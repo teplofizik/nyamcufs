@@ -39,7 +39,7 @@ if(TARGET nyamcufs_posix)
   target_link_libraries(nyamcufs_posix_tests PRIVATE NyaMcuFs::nyamcufs_posix)
   target_include_directories(nyamcufs_posix_tests PRIVATE ${NYAMCUFS_EXAMPLE_DIR})
   target_compile_definitions(nyamcufs_posix_tests PRIVATE
-    "NMFS_POSIX_USE_ERRNO=$<BOOL:${NYAMCUFS_POSIX_USE_ERRNO}>"
+    "NMFS_POSIX_USE_ERRNO=$<BOOL:${NYAMCUFS_POSIX_USE_ERRNO_EFFECTIVE}>"
     "NMFS_POSIX_MAX_FDS=${NYAMCUFS_POSIX_MAX_FDS}"
     "NMFS_POSIX_MAX_DIRS=${NYAMCUFS_POSIX_MAX_DIRS}"
     "NMFS_POSIX_FD_BASE=${NYAMCUFS_POSIX_FD_BASE}"

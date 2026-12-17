@@ -17,7 +17,7 @@ option(NYAMCUFS_INSTALL "Generate install and package export rules" ${NYAMCUFS_I
 option(NYAMCUFS_BUILD_TESTS "Build unit tests (requires Python 3 for generator tests)" OFF)
 option(NYAMCUFS_BUILD_EXAMPLES "Build example programs" OFF)
 option(NYAMCUFS_BUILD_POSIX "Build the optional POSIX-style facade" ON)
-option(NYAMCUFS_POSIX_USE_ERRNO "Update errno from POSIX facade calls" ON)
+option(NYAMCUFS_POSIX_USE_ERRNO "Update errno from POSIX facade calls when POSIX errno constants exist" ON)
 
 set(NYAMCUFS_POSIX_PREFIX "nmfs_" CACHE STRING
   "Symbol prefix for POSIX facade names; set to an empty string for open/read/... symbols")
@@ -45,17 +45,16 @@ target_include_directories(nyamcufs
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
-target_compile_features(nyamcufs PRIVATE c_std_99)
-set_target_properties(nyamcufs PROPERTIES
-  C_STANDARD 99
-  C_STANDARD_REQUIRED YES
-  C_EXTENSIONS NO
-)
-
+# Do not use target_compile_features()/C_STANDARD here: some embedded
+# compilers (ARMCC 5, IAR) are not described by CMake's feature tables.
 if(MSVC)
   target_compile_options(nyamcufs PRIVATE /W4)
+elseif(CMAKE_C_COMPILER_ID STREQUAL "ARMCC")
+  target_compile_options(nyamcufs PRIVATE --c99 --diag_error=warning)
+elseif(CMAKE_C_COMPILER_ID STREQUAL "IAR")
+  target_compile_options(nyamcufs PRIVATE --warnings_affect_exit_code)
 elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-  target_compile_options(nyamcufs PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
+  target_compile_options(nyamcufs PRIVATE -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
 endif()
 
 set(NYAMCUFS_INSTALL_TARGETS nyamcufs)
@@ -63,22 +62,38 @@ set(NYAMCUFS_INSTALL_TARGETS nyamcufs)
 # ---------------------------------------------------------------------------
 # Optional POSIX-style facade (prefixed with nmfs_ by default)
 # ---------------------------------------------------------------------------
+set(NYAMCUFS_POSIX_USE_ERRNO_EFFECTIVE ${NYAMCUFS_POSIX_USE_ERRNO})
+if(NYAMCUFS_BUILD_POSIX AND NYAMCUFS_POSIX_USE_ERRNO)
+  include(CheckCSourceCompiles)
+  set(_nyamcufs_saved_try_type "${CMAKE_TRY_COMPILE_TARGET_TYPE}")
+  set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+  check_c_source_compiles([[
+#include <errno.h>
+#if !defined(EBADF) || !defined(EINVAL) || !defined(EMFILE) || !defined(EIO) || !defined(ENOENT) || !defined(ENODEV) || !defined(ENOTDIR) || !defined(EISDIR) || !defined(ENAMETOOLONG) || !defined(EROFS)
+#error missing POSIX errno constants
+#endif
+int nyamcufs_errno_probe(void) {
+    return EBADF + EINVAL + EMFILE + EIO + ENOENT + ENODEV + ENOTDIR + EISDIR
+         + ENAMETOOLONG + EROFS;
+}
+]] NYAMCUFS_HAVE_POSIX_ERRNO)
+  set(CMAKE_TRY_COMPILE_TARGET_TYPE "${_nyamcufs_saved_try_type}")
+  if(NOT NYAMCUFS_HAVE_POSIX_ERRNO)
+    set(NYAMCUFS_POSIX_USE_ERRNO_EFFECTIVE OFF)
+    message(STATUS "POSIX errno constants are not available: POSIX facade will be built with NMFS_POSIX_USE_ERRNO=0")
+  endif()
+endif()
+
 if(NYAMCUFS_BUILD_POSIX)
   add_library(nyamcufs_posix src/nmfs_posix.c)
   add_library(NyaMcuFs::nyamcufs_posix ALIAS nyamcufs_posix)
 
   target_link_libraries(nyamcufs_posix PUBLIC nyamcufs)
-  target_compile_features(nyamcufs_posix PRIVATE c_std_99)
-  set_target_properties(nyamcufs_posix PROPERTIES
-    C_STANDARD 99
-    C_STANDARD_REQUIRED YES
-    C_EXTENSIONS NO
-  )
   target_compile_definitions(nyamcufs_posix
     PUBLIC
       "NMFS_POSIX_PREFIX=${NYAMCUFS_POSIX_PREFIX}"
     PRIVATE
-      "NMFS_POSIX_USE_ERRNO=$<BOOL:${NYAMCUFS_POSIX_USE_ERRNO}>"
+      "NMFS_POSIX_USE_ERRNO=$<BOOL:${NYAMCUFS_POSIX_USE_ERRNO_EFFECTIVE}>"
       "NMFS_POSIX_MAX_FDS=${NYAMCUFS_POSIX_MAX_FDS}"
       "NMFS_POSIX_MAX_DIRS=${NYAMCUFS_POSIX_MAX_DIRS}"
       "NMFS_POSIX_FD_BASE=${NYAMCUFS_POSIX_FD_BASE}"
@@ -86,8 +101,12 @@ if(NYAMCUFS_BUILD_POSIX)
 
   if(MSVC)
     target_compile_options(nyamcufs_posix PRIVATE /W4)
+  elseif(CMAKE_C_COMPILER_ID STREQUAL "ARMCC")
+    target_compile_options(nyamcufs_posix PRIVATE --c99 --diag_error=warning)
+  elseif(CMAKE_C_COMPILER_ID STREQUAL "IAR")
+    target_compile_options(nyamcufs_posix PRIVATE --warnings_affect_exit_code)
   elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(nyamcufs_posix PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
+    target_compile_options(nyamcufs_posix PRIVATE -std=c99 -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
   endif()
 
   list(APPEND NYAMCUFS_INSTALL_TARGETS nyamcufs_posix)
@@ -105,7 +124,13 @@ target_include_directories(nyamcufs_cpp
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_link_libraries(nyamcufs_cpp INTERFACE nyamcufs)
-target_compile_features(nyamcufs_cpp INTERFACE cxx_std_11)
+# The wrapper requires C++11 or later. Do not use target_compile_features()
+# here: ARMCC 5 has no CMake compile-feature table. Consumers using ARMCC 5
+# get --cpp11 through the generator expression below; other consumers keep
+# their chosen C++11-or-newer standard.
+target_compile_options(nyamcufs_cpp INTERFACE
+  $<$<CXX_COMPILER_ID:ARMCC>:--cpp11>
+)
 
 list(APPEND NYAMCUFS_INSTALL_TARGETS nyamcufs_cpp)
 
