@@ -54,9 +54,9 @@ extern "C" {
 
 /* Library version (Semantic Versioning 2.0.0). */
 #define NMFS_VERSION_MAJOR 0
-#define NMFS_VERSION_MINOR 1
-#define NMFS_VERSION_PATCH 2
-#define NMFS_VERSION_STRING "0.1.2"
+#define NMFS_VERSION_MINOR 2
+#define NMFS_VERSION_PATCH 0
+#define NMFS_VERSION_STRING "0.2.0"
 
 /* Maximum length of one path component, excluding the terminating NUL. */
 #define NMFS_NAME_MAX 255u

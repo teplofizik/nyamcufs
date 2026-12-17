@@ -40,6 +40,14 @@ included through `nmfs.h`, so it also works with freestanding C++ toolchains
 such as AVR-GCC that ship no libstdc++ headers. The optional POSIX facade is
 ISO C99 as well.
 
+Sizes and offsets in the runtime API use `nmfs_size_t` (and signed seek
+offsets use `nmfs_off_t`). The on-image format always stores 32-bit fields,
+but the runtime type is `uint16_t` when `NMFS_SIZE_BITS == 16` (selected
+automatically on AVR) and `uint32_t` when `NMFS_SIZE_BITS == 32`. A 16-bit
+build accepts images and files up to 65535 bytes, which is the practical RAM
+and flash limit of those targets, and roughly halves handle sizes and offset
+arithmetic cost. The default 32-bit build keeps the full 4 GiB range.
+
 ## 2. C core quick start
 
 ```c
@@ -50,7 +58,7 @@ nmfs_fs_t fs;
 nmfs_file_t file;
 char buffer[32];
 size_t got = 0;
-uint32_t position = 0;
+nmfs_size_t position = 0;
 nmfs_status_t status;
 
 status = nmfs_fs_mount(&fs, my_romfs_data, my_romfs_size);
@@ -80,15 +88,34 @@ implementation details; application code must only pass them to the API.
 
 | Type | Purpose | Typical size |
 | --- | --- | --- |
-| `nmfs_fs_t` | Mounted image handle: image pointer, size, root offset, header size | 16 bytes on 32-bit MCU, 24 on 64-bit host |
-| `nmfs_file_t` | Open file: filesystem pointer, data offset, size, current position | 16 bytes on 32-bit MCU, 24 on 64-bit host |
-| `nmfs_dir_t` | Directory iterator: filesystem pointer, directory block offset, next index | 12 bytes on 32-bit MCU, 16 on 64-bit host |
-| `nmfs_stat_t` | Result of `nmfs_path_stat()`: `type`, `size` | 8 bytes |
-| `nmfs_dirent_t` | Result of `nmfs_dir_read()`: `name`, `size`, `type` | pointer + 8 bytes |
+| `nmfs_fs_t` | Mounted image handle: image pointer, size, root offset, header size | 8 bytes on AVR (16-bit), 16 on 32-bit MCU, 24 on 64-bit host |
+| `nmfs_file_t` | Open file: filesystem pointer, data offset, size, current position | 8 bytes on AVR (16-bit), 16 on 32-bit MCU, 24 on 64-bit host |
+| `nmfs_dir_t` | Directory iterator: filesystem pointer, directory block offset, next index | 6 bytes on AVR (16-bit), 12 on 32-bit MCU, 16 on 64-bit host |
+| `nmfs_stat_t` | Result of `nmfs_path_stat()`: `type`, `size` | 8 bytes on 32-bit `nmfs_size_t` builds, about half on AVR |
+| `nmfs_dirent_t` | Result of `nmfs_dir_read()`: `name`, `size`, `type` | pointer + size + type; proportional to `nmfs_size_t` |
 
 `nmfs_dirent_t.name` points directly into the image and is NUL-terminated.
 It remains valid while the image is alive and mounted; the pointer is not a
 copy. `size` is zero for directories.
+
+Runtime size and offset types:
+
+| Type / macro | `NMFS_SIZE_BITS == 16` | `NMFS_SIZE_BITS == 32` |
+| --- | --- | --- |
+| `nmfs_size_t` | `uint16_t` (0..65535) | `uint32_t` (0..4294967295) |
+| `nmfs_off_t` | `int32_t` | `int64_t` |
+| `NMFS_SIZE_MAX` | `0xFFFFu` | `0xFFFFFFFFu` |
+| Image/file limit | 65535 bytes (on-image fields above it are rejected as `NMFS_ERR_BAD_IMAGE`) | 4 GiB - 1 |
+
+`NMFS_SIZE_BITS` is auto-selected in `nmfs.h`: 16 on targets with 16-bit
+pointers (`__AVR__` or `UINTPTR_MAX <= 0xFFFF`), 32 otherwise. It can be
+forced to `16` or `32` with a compiler define or CMake's
+`NYAMCUFS_SIZE_BITS`; the library and every consumer of `nmfs.h` must use the
+same value (CMake propagates it as a public compile definition when set
+explicitly). `NMFS_SIZE_BITS=32` requires `sizeof(size_t) >= 4`; a 16-bit
+`size_t` target such as AVR must use 16. The on-image format itself is
+unchanged: descriptors are still 32-bit on disk and are range-checked when
+loaded into 16-bit runtime fields.
 
 ### 2.2 Core functions
 
@@ -100,8 +127,8 @@ copy. `size` is zero for directories.
 | `nmfs_path_stat(fs, path, stat)` | Resolves a path and returns type and length. |
 | `nmfs_file_open(fs, file, path, flags)` | Opens a regular file. `flags` must be `NMFS_O_RDONLY` (`0`); any other value returns `NMFS_ERR_READ_ONLY`. Opening a directory returns `NMFS_ERR_IS_DIRECTORY`. On error `file` is cleared. |
 | `nmfs_file_close(file)` | Clears a file handle. Closing an already cleared handle succeeds. |
-| `nmfs_file_read(file, buffer, capacity, bytes_read)` | Reads up to `capacity` bytes from the current position and advances it. `*bytes_read` is zeroed first. At or beyond EOF it returns `NMFS_OK` with 0 bytes. `buffer == NULL` is allowed only when `capacity == 0`. |
-| `nmfs_file_seek(file, offset, whence, new_position)` | Moves the position using `NMFS_SEEK_SET`, `NMFS_SEEK_CUR`, or `NMFS_SEEK_END`. Positions `0..UINT32_MAX` are valid, including positions past EOF; a read there returns 0. A negative or out-of-range result returns `NMFS_ERR_INVALID_ARGUMENT`. |
+| `nmfs_file_read(file, buffer, capacity, bytes_read)` | Reads up to `capacity` bytes from the current position and advances it. `*bytes_read` is zeroed first. At or beyond EOF it returns `NMFS_OK` with 0 bytes. `buffer == NULL` is allowed only when `capacity == 0`. `capacity` and `*bytes_read` are `size_t`; on 16-bit builds a single call transfers at most 65535 bytes. |
+| `nmfs_file_seek(file, offset, whence, new_position)` | Moves the position using `NMFS_SEEK_SET`, `NMFS_SEEK_CUR`, or `NMFS_SEEK_END`. Positions `0..NMFS_SIZE_MAX` are valid, including positions past EOF; a read there returns 0. A negative or out-of-range result returns `NMFS_ERR_INVALID_ARGUMENT`. |
 | `nmfs_file_tell(file, position)` | Stores the current position. |
 | `nmfs_file_size(file, size)` | Stores the file length. |
 | `nmfs_dir_open(fs, dir, path)` | Opens a directory for iteration. A file path returns `NMFS_ERR_NOT_DIRECTORY`. |
@@ -135,7 +162,8 @@ for an unmounted filesystem).
 
 | Macro | Default | Effect |
 | --- | --- | --- |
-| `NMFS_MAX_PATH_DEPTH` | `32` | Number of parent offsets kept on the resolver's local stack (`4 * value` bytes). Override when compiling `src/nmfs.c` if deeper paths are required. |
+| `NMFS_SIZE_BITS` | auto: `16` on AVR/16-bit pointers, `32` otherwise | Width of `nmfs_size_t`/`nmfs_off_t` and of the runtime image/file limit. Must be identical for the library and all users of `nmfs.h`. |
+| `NMFS_MAX_PATH_DEPTH` | `32` | Number of parent offsets kept on the resolver's local stack (`sizeof(nmfs_size_t) * value` bytes: 64 on AVR with 16-bit sizes, 128 on 32-bit builds). Override when compiling `src/nmfs.c` if deeper paths are required. |
 | `NMFS_NAME_MAX` | `255u` | Fixed format limit, not intended to be overridden. |
 | `NMFS_POSIX_*` | see section 4 | Configure only the optional POSIX facade. |
 
@@ -174,7 +202,12 @@ Key points:
 - `nmfs::Status` is a scoped enum mirroring `nmfs_status_t`;
   `nmfs::to_string(status)` returns the same text as the C function.
 - `Type` is `nmfs::Type::file` or `nmfs::Type::directory`;
-  `Stat` has `type` and `size`.
+  `Stat` has `type` and `size`. `nmfs::Size` is an alias of `nmfs_size_t`
+  and `nmfs::Offset` is an alias of `nmfs_off_t`; `Stat::size`,
+  `DirectoryEntry::size`, `tell()`, `size()`, and the `seek()` result use
+  `nmfs::Size`, while `seek()` offsets use `nmfs::Offset`. On default 32-bit
+  builds these are `uint32_t` and `int64_t`; on AVR they are `uint16_t` and
+  `int32_t`.
 - `FileSystem::mount(const uint8_t (&image)[N])` is a convenience
   overload for complete arrays such as generated images. The generated header
   declares `extern const uint8_t <symbol>_data[N]`, so the array bound is
@@ -252,9 +285,15 @@ With the default prefix, these are the available functions:
 | `nmfs_closedir(dir)` | Closes a stream. Returns 0 or -1 (`EBADF`). |
 | `nmfs_rewinddir(dir)` | Resets a stream to `"."`. Returns `void`; invalid streams report through `errno`. |
 
-`nmfs_posix_dirent_t` contains `d_name[NMFS_NAME_MAX + 1]`, `d_size`, and
-`d_type` (`NMFS_TYPE_FILE`/`NMFS_TYPE_DIRECTORY`). The returned pointer is
-valid until the next `readdir`/`closedir` on that stream.
+`nmfs_posix_dirent_t` contains `d_name[NMFS_NAME_MAX + 1]`, `d_size` (type
+`nmfs_size_t`), and `d_type` (`NMFS_TYPE_FILE`/`NMFS_TYPE_DIRECTORY`). The
+returned pointer is valid until the next `readdir`/`closedir` on that stream.
+
+The signed facade types follow the core's runtime size width:
+`nmfs_off_t` is `int32_t` when `NMFS_SIZE_BITS == 16` and `int64_t` when it is
+`32`; `nmfs_ssize_t` is an alias of `nmfs_off_t`. On 16-bit builds `lseek()`
+accepts offsets and returns positions in `0..NMFS_SIZE_MAX` (65535), and
+`read()` returns at most that many bytes per call.
 
 ### 4.3 errno mapping
 
@@ -305,7 +344,8 @@ set `errno`; return values alone report failure.
   `fstat`, `stat`, `opendir`, `readdir`, `closedir`, and `rewinddir`. In that
   mode this header's own types are used; do not mix it with host POSIX headers
   in the same translation unit, and verify that your C library's expected
-  calling convention/ABI matches `nmfs_ssize_t`/`nmfs_off_t` (`int64_t`).
+  calling convention/ABI matches `nmfs_ssize_t`/`nmfs_off_t` (`int64_t` on
+  32-bit size builds, `int32_t` on 16-bit size builds).
   If you need to plug into a hosted libc, a thin retarget layer in application
   code calling the default `nmfs_*` functions is usually safer.
 
@@ -375,8 +415,9 @@ exists only when `NYAMCUFS_BUILD_POSIX` is `ON`.
 
 | Option / cache variable | Default | Description |
 | --- | --- | --- |
+| `NYAMCUFS_SIZE_BITS` | `AUTO` | Runtime size/offset width: `AUTO` (16 on AVR/16-bit pointers, 32 otherwise), `16`, or `32`. When set explicitly it is exported as the public compile definition `NMFS_SIZE_BITS=...`. |
 | `NYAMCUFS_BUILD_POSIX` | `ON` | Build the optional POSIX facade target. |
-| `NYAMCUFS_POSIX_USE_ERRNO` | `ON` | Set `errno` from facade calls. |
+| `NYAMCUFS_POSIX_USE_ERRNO` | `ON` | Set `errno` from facade calls when POSIX errno constants exist. |
 | `NYAMCUFS_POSIX_PREFIX` | `nmfs_` | POSIX symbol prefix; empty exports unprefixed names. |
 | `NYAMCUFS_POSIX_MAX_FDS` | `8` | Descriptor table size. |
 | `NYAMCUFS_POSIX_MAX_DIRS` | `4` | Directory stream table size. |
@@ -405,7 +446,7 @@ toolchain files, in addition to full GCC/MSVC builds.
 include(FetchContent)
 FetchContent_Declare(NyaMcuFs
   GIT_REPOSITORY <repository-url>
-  GIT_TAG        v0.1.2
+  GIT_TAG        v0.2.0
   GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(NyaMcuFs)
@@ -613,20 +654,32 @@ set AVR=C:\Program Files (x86)\Atmel\Studio\7.0\toolchain\avr8\avr8-gnu-toolchai
 
 Notes for 8-bit AVR:
 
-- `size_t` is 16-bit while image offsets and lengths are 32-bit. The reader
-  compares `capacity` and remaining length in `uintmax_t`, so a file larger
-  than 64 KiB cannot cause an undersized buffer to be overrun; reads are
-  simply limited by the 16-bit `size_t` capacity.
+- AVR has 16-bit pointers and `size_t`, so `nmfs.h` automatically selects
+  `NMFS_SIZE_BITS=16`: `nmfs_size_t` is `uint16_t`, `nmfs_off_t` is
+  `int32_t`, and `NMFS_SIZE_MAX` is 65535. Images and files are therefore
+  limited to 65535 bytes, which matches the addressable memory of these
+  devices. The on-image format is unchanged (32-bit fields); the loader
+  rejects images/files that do not fit into the 16-bit runtime type with
+  `NMFS_ERR_BAD_IMAGE`. Forcing `NMFS_SIZE_BITS=32` on AVR is rejected at
+  compile time.
+- Handles are 8 bytes (`nmfs_fs_t`, `nmfs_file_t`) and 6 bytes (`nmfs_dir_t`)
+  on AVR. The resolver parent stack is 64 bytes at the default depth.
 - The C++ wrapper includes no libstdc++ headers. It uses only `<stddef.h>`
   and `<stdint.h>` from `nmfs.h`, so it compiles with freestanding AVR-G++
-  where `<cstddef>`/`<cstdint>` are unavailable. Wrapper types such as
-  `size_t`, `uint32_t`, and `int64_t` are in the global namespace.
+  where `<cstddef>`/`<cstdint>` are unavailable. Wrapper types are
+  `nmfs::Size` (`uint16_t`) and `nmfs::Offset` (`int32_t`) on AVR;
+  `size_t` is in the global namespace.
 - avr-libc's `<errno.h>` defines the POSIX errno names as aliases of
   `ENOERR` (0). The default `NMFS_POSIX_USE_ERRNO=1` therefore compiles, but
   `errno` does not distinguish errors; check return values, or pass
-  `-DNMFS_POSIX_USE_ERRNO=0`.
-- For reference, `src/nmfs.c` compiled with `-Os` for ATmega328P produced
-  about 4.9 KiB of code and no static RAM.
+  `-DNMFS_POSIX_USE_ERRNO=0` to remove the errno code (`-Os` sizes below:
+  1.67 KiB text with errno vs 1.43 KiB without, both 1.14 KiB static tables
+  with default pools).
+- For reference, `src/nmfs.c` compiled with `-Os -mmcu=atmega328p` produces
+  about 3.76 KiB of code and no static RAM with the 16-bit runtime type
+  (versus about 4.9 KiB when it was fixed at 32-bit). The host test suite can
+  also be run with `-DNYAMCUFS_SIZE_BITS=16` to exercise the 16-bit runtime
+  type on a 64-bit host.
 
 ### MounRiver Studio II (WCH ARM and RISC-V)
 
@@ -689,21 +742,27 @@ example when the embedded firmware runs as a host test executable.
 ## 8. Footprint and limits
 
 - Core data structures are fixed-size and caller-allocated (see section 2.1).
-- `nmfs_resolve()` uses a local parent stack of `4 * NMFS_MAX_PATH_DEPTH`
-  bytes (128 bytes at the default 32). No recursion or heap is used.
+- `nmfs_resolve()` uses a local parent stack of
+  `sizeof(nmfs_size_t) * NMFS_MAX_PATH_DEPTH` bytes (64 bytes on AVR with
+  16-bit sizes, 128 bytes on 32-bit builds at the default depth). No recursion
+  or heap is used.
 - The POSIX facade adds static tables for `NMFS_POSIX_MAX_FDS` files and
   `NMFS_POSIX_MAX_DIRS` directory streams, regardless of whether they are
   open. Reduce these values for very small MCUs.
 - Every file operation validates offsets against the image size, so corrupt
   images fail with an error status instead of reading out of bounds.
-- File lengths and image size are limited to 32-bit unsigned values
-  (`UINT32_MAX` bytes); the core seek API returns error for targets outside
-  `0..UINT32_MAX`.
-- Reference footprint: `arm-none-eabi-gcc` 13.2 with `-Os -mcpu=cortex-m0plus
-  -mthumb -ffreestanding` produced about 1.99 KiB of code and no static RAM
-  for `src/nmfs.c`, and about 0.9 KiB of code, no `.data`, and 1.25 KiB of
-  `.bss` for `src/nmfs_posix.c` with `NMFS_POSIX_USE_ERRNO=0` and default
-  pools. Enable `--gc-sections` to drop unused facade functions and pools.
+- Runtime file lengths and image size are limited to `NMFS_SIZE_MAX`:
+  4 GiB - 1 with the default 32-bit runtime type, or 65535 bytes with
+  `NMFS_SIZE_BITS=16`. The core seek API rejects targets outside
+  `0..NMFS_SIZE_MAX`. The on-image format itself always has 32-bit fields.
+- Reference footprint (32-bit runtime type): `arm-none-eabi-gcc` 13.2 with
+  `-Os -mcpu=cortex-m0plus -mthumb -ffreestanding` produced about 1.99 KiB of
+  code and no static RAM for `src/nmfs.c`, and about 0.9 KiB of code, no
+  `.data`, and 1.25 KiB of `.bss` for `src/nmfs_posix.c` with
+  `NMFS_POSIX_USE_ERRNO=0` and default pools. On AVR `-Os -mmcu=atmega328p`
+  with automatic 16-bit sizes, `src/nmfs.c` is about 3.76 KiB of code and no
+  static RAM. Enable `--gc-sections` to drop unused facade functions and
+  pools.
 
 ## 9. Versioning and releases
 

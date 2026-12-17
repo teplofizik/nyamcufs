@@ -7,6 +7,9 @@ time and should be served from flash/ROM without a writable filesystem.
 
 - **C core** (ISO C99): mount, path lookup, open/close, read, seek/tell,
   file size, path stat, and directory iteration.
+- **Configurable runtime size type**: `nmfs_size_t` is 32-bit by default and
+  automatically 16-bit on AVR/16-bit-pointer targets (`NMFS_SIZE_BITS`);
+  the on-image format stays 32-bit and portable.
 - **C++ wrapper** (header-only C++11): RAII handles, scoped enums, no
   exceptions/RTTI, no heap, and no C++ standard library headers (works with
   freestanding C++ such as AVR-GCC).
@@ -73,7 +76,7 @@ nmfs_fs_t fs;
 nmfs_file_t file;
 char buffer[32];
 size_t got = 0;
-uint32_t position = 0;
+nmfs_size_t position = 0;
 
 if (nmfs_fs_mount(&fs, my_romfs_data, my_romfs_size) != NMFS_OK) {
     /* report nmfs_status_string(status) */
@@ -190,7 +193,7 @@ target_link_libraries(app PRIVATE NyaMcuFs::nyamcufs)
 include(FetchContent)
 FetchContent_Declare(NyaMcuFs
   GIT_REPOSITORY <repository-url>
-  GIT_TAG        v0.1.2
+  GIT_TAG        v0.2.0
   GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(NyaMcuFs)
@@ -218,7 +221,8 @@ Targets:
 | `NyaMcuFs::nyamcufs_cpp` | Header-only C++11 wrapper; links the core. |
 | `NyaMcuFs::nyamcufs_posix` | Optional POSIX-style facade; links the core. |
 
-Key options (all off by default unless noted): `NYAMCUFS_BUILD_POSIX=ON`,
+Key options (all off by default unless noted): `NYAMCUFS_SIZE_BITS=AUTO`
+(16 on AVR, 32 elsewhere; may be set to `16` or `32`), `NYAMCUFS_BUILD_POSIX=ON`,
 `NYAMCUFS_POSIX_USE_ERRNO=ON`, `NYAMCUFS_BUILD_TESTS=OFF`,
 `NYAMCUFS_BUILD_EXAMPLES=OFF`, `NYAMCUFS_INSTALL` (`ON` at top level, `OFF`
 as a subproject). Full tables and embedded toolchain notes (IAR, MDK-ARM,
@@ -267,15 +271,18 @@ CTest targets:
   enabled:
   - **Linaro GCC 4.9-2016.02 (4.9.4)** `arm-linux-gnueabi`, with POSIX `errno`
     enabled;
-  - **Atmel Studio 7 AVR-GCC 5.4.0** (`avr-gcc`/`avr-g++`, ATmega328P, 16-bit
-    `size_t`, freestanding C++ without libstdc++ headers);
+  - **Atmel Studio 7 AVR-GCC 5.4.0** (`avr-gcc`/`avr-g++`, ATmega328P,
+    16-bit `size_t`, automatic 16-bit `nmfs_size_t`, freestanding C++ without
+    libstdc++ headers; the core is ~3.76 KiB at `-Os`);
   - **MounRiver Studio II**: WCH GNU Arm Embedded 9.3.1, xPack RISC-V GCC
     8.2.0, RISC-V GCC 12.2.0, and RISC-V GCC 15.2.0 (`rv32imac`/`ilp32`,
     newlib POSIX `errno` enabled).
 - `arm-none-eabi-gcc`/`g++` 13.2 (`-mcpu=cortex-m0plus -mthumb
   -ffreestanding`) also compiles the core, POSIX facade, and C++ wrapper.
   No target binaries were executed; the host CTest suite covers runtime
-  behavior. Detailed commands are in
+  behavior, including a full run with `-DNYAMCUFS_SIZE_BITS=16` on the
+  64-bit host to exercise the 16-bit runtime type and limit checks. Detailed
+  commands are in
   [docs/usage.md](docs/usage.md#7-manual-integration-and-embedded-toolchains).
 - The image format is little-endian on every target and does not depend on
   host endianness, struct padding, or alignment.
@@ -283,7 +290,7 @@ CTest targets:
 ## Versioning
 
 - Library and CMake package: Semantic Versioning 2.0.0; current version
-  `0.1.2`.
+  `0.2.0`.
 - On-image format: format version `1`, versioned separately.
 - Pre-1.0, minor releases may contain breaking API changes; patches remain
   compatible. The CMake package version file uses `SameMinorVersion` for this

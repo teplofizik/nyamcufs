@@ -20,8 +20,13 @@ Its implementation constants live in `src/nmfs_format.h`; the reader is in
 - Lookup is allocation-free and uses a binary search inside each directory.
   Directory tables are sorted by name.
 
-The reader accepts images up to 4 GiB - 1 bytes (`uint32_t` offsets and
-sizes). A generator run fails if the complete image would exceed that limit.
+The on-image fields are always 32-bit, and a 32-bit runtime build accepts
+images up to 4 GiB - 1 bytes. A generator run fails if the complete image
+would exceed that limit. A 16-bit runtime build (`NMFS_SIZE_BITS=16`, selected
+automatically on AVR) accepts only images and files that fit into its
+`nmfs_size_t` (65535 bytes) and rejects larger on-image values with
+`NMFS_ERR_BAD_IMAGE`; the format version remains 1 and such an image needs no
+special generator option.
 
 ## 2. Overview
 
@@ -290,9 +295,11 @@ from the source tree and checks it byte-for-byte.
 
 | Limit | Value | Source |
 | --- | --- | --- |
-| Image size | 1..`0xFFFFFFFF` bytes | `uint32_t` offsets |
+| Image size (format) | 1..`0xFFFFFFFF` bytes | `uint32_t` offsets |
+| Image size (runtime) | <= `NMFS_SIZE_MAX`: 65535 bytes on 16-bit builds, 4 GiB - 1 on 32-bit builds | `nmfs_size_t` |
 | Name length | 1..255 bytes | `NMFS_NAME_MAX` |
-| File size | 0..`0xFFFFFFFF` bytes, bounded by image size | `uint32_t` |
+| File size (format) | 0..`0xFFFFFFFF` bytes, bounded by image size | `uint32_t` |
+| File size (runtime) | <= `NMFS_SIZE_MAX` with the same limits as image size | `nmfs_size_t` |
 | Path nesting during lookup | `NMFS_MAX_PATH_DEPTH` (default 32) | compile-time setting |
 | Header size | >= 24 and <= image size | format version 1 |
 | Entry type | 1 (file) or 2 (directory) | format version 1 |

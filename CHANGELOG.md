@@ -7,6 +7,49 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The on-image format has a separate version documented in
 [docs/format.md](docs/format.md).
 
+## 0.2.0 - 2026-12-17
+
+### Added
+
+- Configurable runtime size/offset width via `NMFS_SIZE_BITS`:
+  - `nmfs_size_t` is `uint16_t` with `NMFS_SIZE_BITS=16` and `uint32_t`
+    with `NMFS_SIZE_BITS=32`; `nmfs_off_t` is `int32_t` or `int64_t`
+    respectively; `NMFS_SIZE_MAX` is provided.
+  - Auto-selection in `nmfs.h`: `16` on targets with 16-bit pointers (AVR,
+    `UINTPTR_MAX <= 0xFFFF`) and `32` elsewhere. `NMFS_SIZE_BITS=32` on a
+    16-bit-`size_t` target is rejected with a compile-time error.
+  - CMake option `NYAMCUFS_SIZE_BITS` (`AUTO` default, or `16`/`32`); an
+    explicit value is exported publicly as `NMFS_SIZE_BITS=...` so the
+    library and consumers agree. `-DNYAMCUFS_SIZE_BITS=16` on a host runs the
+    complete CTest suite in 16-bit runtime mode.
+  - C++ wrapper exposes `nmfs::Size` and `nmfs::Offset` aliases and uses them
+    for `Stat`, `DirectoryEntry`, `seek`, `tell`, and `size`.
+  - POSIX facade `nmfs_off_t`/`nmfs_ssize_t` follow the runtime width
+    (`int32_t` on 16-bit builds, `int64_t` on 32-bit builds);
+    `nmfs_posix_dirent_t::d_size` is `nmfs_size_t`.
+- 16-bit runtime builds accept images and files up to `NMFS_SIZE_MAX`
+  (65535 bytes); larger on-image fields are rejected with
+  `NMFS_ERR_BAD_IMAGE`. The on-image format is unchanged (format version 1,
+  32-bit fields everywhere).
+
+### Changed
+
+- Public size/position fields and arguments in the C API now use
+  `nmfs_size_t`/`nmfs_off_t` instead of fixed `uint32_t`/`int64_t`. On the
+  default 32-bit build these are the same underlying types as before, so the
+  32-bit API/ABI is unchanged. On AVR the AVR API now uses 16-bit sizes and
+  16-bit offsets by default; this is why the release is a minor bump while
+  pre-1.0.
+- The resolver parent stack is `sizeof(nmfs_size_t) * NMFS_MAX_PATH_DEPTH`
+  bytes (64 bytes on AVR, 128 bytes on 32-bit builds at default depth).
+- `nmfs_file_read()` relies on the compile-time guarantee
+  `sizeof(nmfs_size_t) <= sizeof(size_t)` and compares `capacity` in
+  `size_t`; the temporary `uintmax_t` comparison from 0.1.2 is no longer
+  needed.
+- IAR, ARM Compiler 5/6, Linaro GCC 4.9, WCH ARM/RISC-V, and AVR-GCC builds
+  were rechecked with the new types. On ATmega328P `-Os`, `src/nmfs.c`
+  dropped from ~4.9 KiB to ~3.76 KiB of code with 16-bit runtime sizes.
+
 ## 0.1.2 - 2026-12-17
 
 ### Fixed
