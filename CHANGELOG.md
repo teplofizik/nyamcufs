@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The on-image format has a separate version documented in
 [docs/format.md](docs/format.md).
 
+## 0.3.1 - 2026-12-17
+
+### Added
+
+- Raw example blob `examples/short_files/romfs.bin` (227 bytes), generated
+  from the same short-files assets as `romfs.c`/`romfs.h`.
+- `examples/short_files/CONTENTS.md`: description of the blob contents
+  (directories, files, sizes, and SHA-256 hashes for every file and for the
+  blob itself).
+- `examples/short_files/SHA256SUMS`: `sha256sum -c` compatible hashes for
+  the raw blob and all source asset files.
+- Generator tests now rebuild `romfs.bin`, compare it byte-for-byte with the
+  committed blob, verify every path and hash in `SHA256SUMS` (including the
+  empty file and the blob itself), and check that each file/directory, size,
+  and SHA-256 listed in `CONTENTS.md` matches the parsed blob contents.
+
+### Documentation
+
+- Linked the raw blob, contents description, and checksum list from the
+  README, `docs/usage.md` (fixed-address blobs section), and
+  `docs/format.md` (worked example).
+- No library code or on-image format changes in this release.
+
 ## 0.3.0 - 2026-12-17
 
 ### Added

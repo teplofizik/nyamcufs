@@ -210,7 +210,7 @@ target_link_libraries(app PRIVATE NyaMcuFs::nyamcufs)
 include(FetchContent)
 FetchContent_Declare(NyaMcuFs
   GIT_REPOSITORY <repository-url>
-  GIT_TAG        v0.3.0
+  GIT_TAG        v0.3.1
   GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(NyaMcuFs)
@@ -307,7 +307,7 @@ CTest targets:
 ## Versioning
 
 - Library and CMake package: Semantic Versioning 2.0.0; current version
-  `0.3.0`.
+  `0.3.1`.
 - On-image format: format version `1`, versioned separately.
 - Pre-1.0, minor releases may contain breaking API changes; patches remain
   compatible. The CMake package version file uses `SameMinorVersion` for this
