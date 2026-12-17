@@ -67,8 +67,8 @@ static int test_file_io()
     nmfs::File moved;
     nmfs::Stat stat;
     char buffer[64];
-    std::size_t bytes = 0u;
-    std::uint32_t value = 0u;
+    size_t bytes = 0u;
+    uint32_t value = 0u;
 
     CHECK(fs.mount(example_romfs_data) == nmfs::Status::ok);
 

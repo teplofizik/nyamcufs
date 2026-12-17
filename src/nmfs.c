@@ -353,7 +353,7 @@ static nmfs_status_t nmfs_resolve(const nmfs_fs_t *fs, const char *path, nmfs_no
         }
 
         {
-            nmfs_node_t next;
+            nmfs_node_t next = {0u, 0u, 0u};
             status = nmfs_lookup(fs, current.data_offset, start, length, &next);
             if (status != NMFS_OK) {
                 return status;
@@ -605,7 +605,8 @@ nmfs_status_t nmfs_file_read(nmfs_file_t *file, void *buffer, size_t capacity, s
 
     remaining = file->size - file->position;
     count = remaining;
-    if (capacity < (size_t)remaining) {
+    /* Compare in uintmax_t: size_t may be narrower than uint32_t (e.g. AVR). */
+    if ((uintmax_t)capacity < (uintmax_t)remaining) {
         count = (uint32_t)capacity;
     }
 

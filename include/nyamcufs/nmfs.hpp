@@ -10,9 +10,6 @@
 
 #include "nmfs.h"
 
-#include <cstddef>
-#include <cstdint>
-
 namespace nmfs {
 
 /* C++-scoped form of nmfs_status_t. */
@@ -50,13 +47,13 @@ enum class SeekOrigin : int {
 
 struct Stat {
     Type type;
-    std::uint32_t size;
+    uint32_t size;
 };
 
 struct DirectoryEntry {
     const char *name;
     Type type;
-    std::uint32_t size;
+    uint32_t size;
 };
 
 namespace detail {
@@ -85,14 +82,14 @@ public:
     FileSystem &operator=(const FileSystem &) = delete;
 
     /* Validate and mount an image held in immutable memory. */
-    Status mount(const void *image, std::size_t image_size) noexcept
+    Status mount(const void *image, size_t image_size) noexcept
     {
         return detail::to_status(nmfs_fs_mount(&fs_, image, image_size));
     }
 
     /* Convenience overload for arrays with a known size (e.g. generated images). */
-    template <std::size_t N>
-    Status mount(const std::uint8_t (&image)[N]) noexcept
+    template <size_t N>
+    Status mount(const uint8_t (&image)[N]) noexcept
     {
         return mount(image, N);
     }
@@ -165,38 +162,38 @@ public:
         return detail::to_status(nmfs_file_close(&file_));
     }
 
-    Status read(void *buffer, std::size_t capacity, std::size_t &bytes_read) noexcept
+    Status read(void *buffer, size_t capacity, size_t &bytes_read) noexcept
     {
         bytes_read = 0u;
         return detail::to_status(nmfs_file_read(&file_, buffer, capacity, &bytes_read));
     }
 
-    Status seek(std::int64_t offset, SeekOrigin origin, std::uint32_t &new_position) noexcept
+    Status seek(int64_t offset, SeekOrigin origin, uint32_t &new_position) noexcept
     {
         return detail::to_status(
             nmfs_file_seek(&file_, offset, static_cast<int>(origin), &new_position));
     }
 
     /* Seek overload for callers that do not need the resulting position. */
-    Status seek(std::int64_t offset, SeekOrigin origin) noexcept
+    Status seek(int64_t offset, SeekOrigin origin) noexcept
     {
-        std::uint32_t ignored = 0u;
+        uint32_t ignored = 0u;
         return seek(offset, origin, ignored);
     }
 
-    Status tell(std::uint32_t &position) const noexcept
+    Status tell(uint32_t &position) const noexcept
     {
         return detail::to_status(nmfs_file_tell(&file_, &position));
     }
 
-    Status size(std::uint32_t &file_size) const noexcept
+    Status size(uint32_t &file_size) const noexcept
     {
         return detail::to_status(nmfs_file_size(&file_, &file_size));
     }
 
     Status stat(Stat &result) const noexcept
     {
-        std::uint32_t file_size = 0u;
+        uint32_t file_size = 0u;
         const Status status = detail::to_status(nmfs_file_size(&file_, &file_size));
         if (status == Status::ok) {
             result.type = Type::file;

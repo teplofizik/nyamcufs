@@ -16,7 +16,7 @@ int main()
     nmfs::DirectoryEntry entry;
     nmfs::Stat stat;
     char buffer[64];
-    std::size_t bytes_read = 0u;
+    size_t bytes_read = 0u;
     bool has_entry = false;
 
     if (fs.mount(example_romfs_data) != nmfs::Status::ok) {
