@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The on-image format has a separate version documented in
 [docs/format.md](docs/format.md).
 
+## 0.1.1 - 2026-12-17
+
+### Added
+
+- CMake probe for the POSIX `errno` constants required by the optional
+  POSIX facade: when the toolchain's `<errno.h>` lacks them, configuration
+  reports it and the facade is built with `NMFS_POSIX_USE_ERRNO=0`.
+- Verified compilation with IAR ARM 8.40.2, ARM Compiler 5.06 update 7, and
+  ARM Compiler 6.18 (C core, POSIX facade, generated image source, and C++11
+  wrapper), plus static-library CMake builds for all three.
+
+### Changed
+
+- `src/nmfs_posix.c` now stops with a clear `#error` explaining
+  `NMFS_POSIX_USE_ERRNO=0` when errno mode is requested on a toolchain whose
+  `<errno.h>` only defines C-standard values (as IAR DLIB and the ARM C
+  libraries do).
+- CMake C library targets no longer use `target_compile_features()` or
+  `C_STANDARD` properties, because CMake's feature tables do not support
+  ARMCC 5 or IAR there. Dialect and warning flags are selected per compiler;
+  the tests use the effective errno setting.
+- The C++ wrapper interface adds `--cpp11` for ARMCC consumers instead of
+  requiring `cxx_std_11` through CMake compile features.
+
+### Documentation
+
+- Added IAR, ARMCC, and ARMCLANG commands, CMake toolchain notes, and the
+  errno-support behavior to `docs/usage.md`; updated the README verification
+  matrix.
+
 ## 0.1.0 - 2026-12-16
 
 First public release. On-image format version: **1**.

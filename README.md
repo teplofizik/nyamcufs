@@ -129,8 +129,11 @@ nmfs_close(fd);
 The facade uses a fixed static pool of descriptors and directory streams
 (`NMFS_POSIX_MAX_FDS=8`, `NMFS_POSIX_MAX_DIRS=4` by default), supports
 optional `errno` reporting, and can be built with an empty symbol prefix for
-bare-metal retargeting. See [docs/usage.md](docs/usage.md#4-optional-posix-style-facade)
-for details and caveats.
+bare-metal retargeting. CMake probes `<errno.h>` and automatically disables
+`errno` reporting on toolchains that only provide C-standard error values
+(for example IAR DLIB and the ARM Compiler 5/6 C libraries). See
+[docs/usage.md](docs/usage.md#4-optional-posix-style-facade) for details and
+caveats.
 
 ## Short-files example
 
@@ -186,7 +189,7 @@ target_link_libraries(app PRIVATE NyaMcuFs::nyamcufs)
 include(FetchContent)
 FetchContent_Declare(NyaMcuFs
   GIT_REPOSITORY <repository-url>
-  GIT_TAG        v0.1.0
+  GIT_TAG        v0.1.1
   GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(NyaMcuFs)
@@ -248,20 +251,28 @@ CTest targets:
 
 - Core and POSIX facade: ISO C99, no compiler extensions. The C++ wrapper:
   ISO C++11, no RTTI/exceptions/heap.
-- The complete build and test suite was verified with GCC 16.2
-  (MinGW-w64), MSVC 19.44, and Clang 18.1 (core, POSIX facade, and C++ wrapper;
-  Clang C++ checked with a MinGW GNU target). The core, POSIX facade, and C++
-  wrapper compile cleanly with strict warnings under `arm-none-eabi-gcc`/
-  `arm-none-eabi-g++` 13.2 (`-mcpu=cortex-m0plus -mthumb -ffreestanding`).
-  IAR and MDK-ARM were not available in this environment; integration notes
-  are in [docs/usage.md](docs/usage.md#7-manual-integration-and-embedded-toolchains).
+- The complete CMake/CTest build was verified with GCC 16.2 (MinGW-w64) and
+  MSVC 19.44; Clang 18.1 compiled the C core, POSIX facade, and C++ wrapper
+  (C++ test run with a MinGW GNU target).
+- Embedded toolchains verified for static-library CMake builds and direct
+  compilation: **IAR ARM 8.40.2.214**, **ARM Compiler 5.06 update 7
+  (ARMCC)**, and **ARM Compiler 6.18 (ARMCLANG)**. For all three, the C core,
+  POSIX facade, generated image C source, and the C++11 wrapper compile
+  cleanly with their warnings enabled. These toolchains' C libraries define
+  only C-standard `errno` values, so CMake automatically builds the POSIX
+  facade with `NMFS_POSIX_USE_ERRNO=0`; manual builds pass that define
+  explicitly. No ARM target execution was performed (cross-compilation only).
+- `arm-none-eabi-gcc`/`g++` 13.2 (`-mcpu=cortex-m0plus -mthumb
+  -ffreestanding`) also compiles the core, POSIX facade, and C++ wrapper.
+  Detailed notes are in
+  [docs/usage.md](docs/usage.md#7-manual-integration-and-embedded-toolchains).
 - The image format is little-endian on every target and does not depend on
   host endianness, struct padding, or alignment.
 
 ## Versioning
 
 - Library and CMake package: Semantic Versioning 2.0.0; current version
-  `0.1.0`.
+  `0.1.1`.
 - On-image format: format version `1`, versioned separately.
 - Pre-1.0, minor releases may contain breaking API changes; patches remain
   compatible. The CMake package version file uses `SameMinorVersion` for this

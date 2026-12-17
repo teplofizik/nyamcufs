@@ -225,7 +225,7 @@ The facade has one global mounted filesystem and fixed static tables:
 | `NMFS_POSIX_MAX_DIRS` | `4` | Number of simultaneously open directory streams. |
 | `NMFS_POSIX_FD_BASE` | `3` | First descriptor number returned by `open` (3 avoids 0/1/2 stdio descriptors). |
 | `NMFS_POSIX_PREFIX` | `nmfs_` | Symbol prefix for POSIX names; empty gives `open`, `read`, etc. |
-| `NMFS_POSIX_USE_ERRNO` | `1` | Set `errno` on failures. Set to `0` for freestanding builds without POSIX errno constants. |
+| `NMFS_POSIX_USE_ERRNO` | `1` (source default) | Set `errno` on failures. Requires POSIX errno constants; define `0` for C-standard-only toolchains. CMake probes the compiler and selects `0` automatically when the constants are missing. |
 
 `nmfs_posix_mount(image, size)` remounts if already mounted and invalidates
 all previous descriptors and directory streams. `nmfs_posix_unmount()` closes
@@ -255,7 +255,16 @@ valid until the next `readdir`/`closedir` on that stream.
 
 ### 4.3 errno mapping
 
-When `NMFS_POSIX_USE_ERRNO` is enabled (default), failures set `errno`:
+When `NMFS_POSIX_USE_ERRNO` is enabled (the source default), failures set
+`errno`. This mode requires all of `EBADF`, `EINVAL`, `EMFILE`, `EIO`,
+`ENOENT`, `ENODEV`, `ENOTDIR`, `EISDIR`, `ENAMETOOLONG`, and `EROFS` to be
+defined by `<errno.h>`. IAR DLIB and the ARM Compiler 5/6 C libraries define
+only the C-standard values (`EDOM`, `ERANGE`, `EILSEQ`), so the source stops
+with a descriptive `#error` if errno mode is requested there; CMake detects
+this during configuration and builds the facade with `NMFS_POSIX_USE_ERRNO=0`.
+For a manual build on such a toolchain, pass `-DNMFS_POSIX_USE_ERRNO=0`.
+
+When enabled, failures map as follows:
 
 | Condition | errno |
 | --- | --- |
@@ -377,13 +386,23 @@ The C++ wrapper target is always created. C++ is enabled only when tests or
 examples are requested, or when the parent project already enables C++; a pure
 C embedded build does not need a C++ compiler.
 
+The C library targets do not use `target_compile_features()` or
+`C_STANDARD` target properties, because CMake's feature tables do not cover
+ARMCC 5 or IAR and would reject those compilers at generate time. Instead the
+required dialect flags are added per compiler (`--c99` for ARMCC, `-std=c99`
+for GNU/Clang/ARMClang, no extra flag for MSVC and IAR). The C++ wrapper
+interface adds `--cpp11` only for ARMCC; other C++ compilers keep the standard
+chosen by the consuming project (C++11 or newer is required). Static-library
+CMake builds were verified with IAR 8.40, ARMCC 5.06, and ARMCLANG 6.18
+toolchain files, in addition to full GCC/MSVC builds.
+
 ### 6.2 FetchContent
 
 ```cmake
 include(FetchContent)
 FetchContent_Declare(NyaMcuFs
   GIT_REPOSITORY <repository-url>
-  GIT_TAG        v0.1.0
+  GIT_TAG        v0.1.1
   GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(NyaMcuFs)
@@ -472,40 +491,104 @@ linker section attribute or an object-specific section option) so it is not
 copied at startup. The core does not require any particular alignment for the
 image.
 
-### IAR Embedded Workbench
+The embedded sections below were verified with the toolchains listed. Compilation was checked for the C core, POSIX facade, generated image source, and C++ wrapper; no ARM binary was executed (the host CTest suite covers runtime behavior).
 
-1. Add `src/nmfs.c` (and optionally `src/nmfs_posix.c`) to the project; add
-   `include` to the compiler include paths. Select C99 (or newer) for C files.
-2. Use the generated `.c` resource file in the same project. It compiles as
-   C99 with IAR.
-3. If the POSIX facade is used:
-   - Keep the default `NMFS_POSIX_PREFIX=nmfs_` and call `nmfs_open`,
-     `nmfs_read`, etc., or set `NMFS_POSIX_PREFIX=` for both the library
-     source and application files to export unprefixed names.
-   - If the toolchain's `<errno.h>` does not provide POSIX errno constants,
-     define `NMFS_POSIX_USE_ERRNO=0` when compiling `nmfs_posix.c`; check
-     return values directly.
-4. To expose the image through the C library's stdio, write the usual IAR
+### IAR Embedded Workbench for ARM
+
+Verified with **IAR ANSI C/C++ Compiler 8.40.2.214/W32 for ARM**. Direct
+compilation with strict warnings and full optimization passed for all
+library pieces:
+
+```bat
+set ICCARM=C:\Program Files (x86)\IAR Systems\Embedded Workbench 8.3\arm\bin\iccarm.exe
+set DLIB=C:\Program Files (x86)\IAR Systems\Embedded Workbench 8.3\arm\inc\c\DLib_Config_Normal.h
+
+"%ICCARM%" --cpu=Cortex-M0+ --fpu=None --endian=little "--dlib_config=%DLIB%" ^
+  --strict --warnings_affect_exit_code -Ohz -Iinclude -c src/nmfs.c
+"%ICCARM%" --cpu=Cortex-M0+ --fpu=None --endian=little "--dlib_config=%DLIB%" ^
+  --strict --warnings_affect_exit_code -Ohz -DNMFS_POSIX_USE_ERRNO=0 -Iinclude -c src/nmfs_posix.c
+"%ICCARM%" --cpu=Cortex-M0+ --fpu=None --endian=little "--dlib_config=%DLIB%" ^
+  --strict --warnings_affect_exit_code -Ohz -Iinclude -Iexamples\short_files -c examples\short_files\romfs.c
+"%ICCARM%" --cpu=Cortex-M0+ --fpu=None --endian=little "--dlib_config=%DLIB%" ^
+  --strict --warnings_affect_exit_code -Ohz --c++ --no_exceptions --no_rtti ^
+  -Iinclude -Iexamples\short_files -c app.cpp
+```
+
+1. Add `include` to the include paths and add `src/nmfs.c` (and optionally
+   `src/nmfs_posix.c`) plus the generated image `.c` to the project. The
+   sources use C99 and compile cleanly with the IAR C compiler; the C++
+   wrapper compiles with `--c++ --no_exceptions --no_rtti`.
+2. IAR DLIB's `<errno.h>` defines only `EDOM`, `ERANGE`, `EFPOS`, and
+   `EILSEQ`, not the POSIX constants. Compile `nmfs_posix.c` with
+   `NMFS_POSIX_USE_ERRNO=0` (CMake does this automatically) and check return
+   values directly.
+3. If the POSIX facade is used, keep the default `NMFS_POSIX_PREFIX=nmfs_`
+   and call `nmfs_open`, `nmfs_read`, etc., or set `NMFS_POSIX_PREFIX=` for
+   both the library source and application files to export unprefixed names.
+4. For a CMake static-library build, use `CMAKE_SYSTEM_NAME Generic`,
+   `CMAKE_SYSTEM_PROCESSOR arm`, `CMAKE_TRY_COMPILE_TARGET_TYPE
+   STATIC_LIBRARY`, `CMAKE_C_COMPILER=.../iccarm.exe`, and put `--cpu`,
+   `--fpu`, `--endian`, and `--dlib_config` in `CMAKE_C_FLAGS_INIT`. Use the
+   8.3 short path (`C:/PROGRA~2/IARSYS~1/EMBEDD~1.3/...`) if the install path
+   contains spaces, because CMake splits unquoted flags. The errno probe then
+   fails and the facade is automatically built with `NMFS_POSIX_USE_ERRNO=0`.
+5. To expose the image through the C library's stdio, write the usual IAR
    low-level I/O hooks (the exact hook names and prototypes depend on the
    DLIB configuration) and forward them to the core or facade calls. Keep
    the ROM filesystem as the only backing store if you want all file I/O
    served from it.
 
-### MDK-ARM (ARM Compiler 5/6)
+### MDK-ARM (ARM Compiler 5 and 6)
 
-1. Add `src/nmfs.c` (and optionally `src/nmfs_posix.c`) and the `include`
-   directory to the target. Enable C99 mode for C files.
-2. Add the generated image `.c` file. `const` data is placed in read-only
-   memory; check the scatter file if you need it in a specific flash region.
-3. For C++ use, enable C++11 (or later) and add the include path; the wrapper
-   header needs no source file. `-fno-exceptions`/`--exceptions` and RTTI are
-   not required by the wrapper.
-4. For the POSIX facade, the default `nmfs_` prefix avoids clashing with the
-   ARM C library. Forward the library's retarget hooks (`_sys_open`,
-   `_sys_read`, `_sys_close`, `_sys_seek`, `_sys_flen`, etc., for microlib or
-   the standard library as configured in your project) to the facade or core.
-   If the POSIX errno constants are unavailable, compile with
-   `NMFS_POSIX_USE_ERRNO=0`.
+Verified with **ARM Compiler 5.06 update 7 (build 960)** (`armcc.exe`) and
+**Arm Compiler for Embedded 6.18** (`armclang.exe`) from MDK-Plus 5.37.
+
+ARM Compiler 5.06:
+
+```bat
+set ARMCC=C:\Dev\Keil_v5\ARM\ARM_Compiler_5.06u7\bin\armcc.exe
+"%ARMCC%" --c99 --cpu=Cortex-M0+ --littleend --thumb --diag_error=warning -Ospace ^
+  -Iinclude -c src/nmfs.c
+"%ARMCC%" --c99 --cpu=Cortex-M0+ --littleend --thumb --diag_error=warning -Ospace ^
+  -Iinclude -DNMFS_POSIX_USE_ERRNO=0 -c src/nmfs_posix.c
+"%ARMCC%" --cpp --cpp11 --cpu=Cortex-M0+ --littleend --thumb --diag_error=warning -Ospace ^
+  -Iinclude -Iexamples\short_files -c app.cpp
+```
+
+ARM Compiler 6.18:
+
+```bat
+set ARMCLANG=C:\Dev\Keil_v5\ARM\ARMCLANG\bin\armclang.exe
+"%ARMCLANG%" --target=arm-arm-none-eabi -mcpu=cortex-m0plus -mthumb -std=c99 ^
+  -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror -Iinclude -c src/nmfs.c
+"%ARMCLANG%" --target=arm-arm-none-eabi -mcpu=cortex-m0plus -mthumb -std=c99 ^
+  -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror -Iinclude ^
+  -DNMFS_POSIX_USE_ERRNO=0 -c src/nmfs_posix.c
+"%ARMCLANG%" --target=arm-arm-none-eabi -mcpu=cortex-m0plus -mthumb -std=c++11 ^
+  -fno-exceptions -fno-rtti -Wall -Wextra -Wpedantic -Werror -Iinclude -Iexamples\short_files ^
+  -c app.cpp
+```
+
+1. Add `src/nmfs.c` (and optionally `src/nmfs_posix.c`), the generated image
+   `.c`, and the `include` directory to the target. ARM Compiler 5 uses
+   `--c99` for C files; ARM Compiler 6 accepts `-std=c99`. For the C++ wrapper
+   use `--cpp --cpp11` with ARM Compiler 5, or `-std=c++11` with ARM Compiler
+   6; no exceptions or RTTI are needed.
+2. Both ARM C libraries define only C-standard errno values by default, so
+   compile the POSIX facade with `NMFS_POSIX_USE_ERRNO=0` (CMake detects this
+   automatically when the compiler probe fails).
+3. The default `nmfs_` POSIX prefix avoids clashing with the ARM C library.
+   Forward the library's retarget hooks (`_sys_open`, `_sys_read`,
+   `_sys_close`, `_sys_seek`, `_sys_flen`, etc., for microlib or the standard
+   library as configured in your project) to the facade or core.
+4. For CMake static-library builds, CMake 3.28 recognizes ARMCC 5.06 and
+   ARMClang 6.18 directly. Set `CMAKE_SYSTEM_NAME Generic`,
+   `CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY`, the respective compiler
+   path, and CPU flags (`--cpu=Cortex-M0+ --littleend --thumb` for ARMCC,
+   `CMAKE_SYSTEM_PROCESSOR=cortex-m0plus` and
+   `CMAKE_C_COMPILER_TARGET=arm-arm-none-eabi` for ARMClang). The generated
+   library targets avoid CMake compile-feature tables, so ARMCC 5 configures
+   and archives without errors.
 
 ### GCC (including arm-none-eabi-gcc)
 
