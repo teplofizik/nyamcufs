@@ -45,15 +45,19 @@ enum class SeekOrigin : int {
     end = NMFS_SEEK_END
 };
 
+/* Runtime size/offset types; 16-bit on AVR by default, 32-bit elsewhere. */
+using Size = nmfs_size_t;
+using Offset = nmfs_off_t;
+
 struct Stat {
     Type type;
-    uint32_t size;
+    Size size;
 };
 
 struct DirectoryEntry {
     const char *name;
     Type type;
-    uint32_t size;
+    Size size;
 };
 
 namespace detail {
@@ -168,32 +172,32 @@ public:
         return detail::to_status(nmfs_file_read(&file_, buffer, capacity, &bytes_read));
     }
 
-    Status seek(int64_t offset, SeekOrigin origin, uint32_t &new_position) noexcept
+    Status seek(Offset offset, SeekOrigin origin, Size &new_position) noexcept
     {
         return detail::to_status(
             nmfs_file_seek(&file_, offset, static_cast<int>(origin), &new_position));
     }
 
     /* Seek overload for callers that do not need the resulting position. */
-    Status seek(int64_t offset, SeekOrigin origin) noexcept
+    Status seek(Offset offset, SeekOrigin origin) noexcept
     {
-        uint32_t ignored = 0u;
+        Size ignored = 0u;
         return seek(offset, origin, ignored);
     }
 
-    Status tell(uint32_t &position) const noexcept
+    Status tell(Size &position) const noexcept
     {
         return detail::to_status(nmfs_file_tell(&file_, &position));
     }
 
-    Status size(uint32_t &file_size) const noexcept
+    Status size(Size &file_size) const noexcept
     {
         return detail::to_status(nmfs_file_size(&file_, &file_size));
     }
 
     Status stat(Stat &result) const noexcept
     {
-        uint32_t file_size = 0u;
+        Size file_size = 0u;
         const Status status = detail::to_status(nmfs_file_size(&file_, &file_size));
         if (status == Status::ok) {
             result.type = Type::file;

@@ -258,7 +258,7 @@ nmfs_ssize_t NMFS_POSIX_NAME(read)(int fd, void *buffer, size_t count)
 nmfs_off_t NMFS_POSIX_NAME(lseek)(int fd, nmfs_off_t offset, int whence)
 {
     int index = nmfs_posix_file_index(fd);
-    uint32_t new_position = 0u;
+    nmfs_size_t new_position = 0u;
     nmfs_status_t status;
 
     if (index < 0) {
@@ -266,7 +266,7 @@ nmfs_off_t NMFS_POSIX_NAME(lseek)(int fd, nmfs_off_t offset, int whence)
         return -1;
     }
 
-    status = nmfs_file_seek(&g_files[index], (int64_t)offset, whence, &new_position);
+    status = nmfs_file_seek(&g_files[index], offset, whence, &new_position);
     if (status != NMFS_OK) {
         return (nmfs_off_t)nmfs_posix_fail(status);
     }
@@ -276,7 +276,7 @@ nmfs_off_t NMFS_POSIX_NAME(lseek)(int fd, nmfs_off_t offset, int whence)
 int NMFS_POSIX_NAME(fstat)(int fd, nmfs_stat_t *stat)
 {
     int index = nmfs_posix_file_index(fd);
-    uint32_t size = 0u;
+    nmfs_size_t size = 0u;
     nmfs_status_t status;
 
     if (index < 0) {
@@ -372,7 +372,7 @@ nmfs_posix_dirent_t *NMFS_POSIX_NAME(readdir)(nmfs_posix_dir_t *dir)
     }
 
     nmfs_posix_copy_name(slot->current.d_name, entry.name);
-    slot->current.d_size = (entry.type == NMFS_TYPE_DIRECTORY) ? 0u : entry.size;
+    slot->current.d_size = (entry.type == NMFS_TYPE_DIRECTORY) ? (nmfs_size_t)0u : entry.size;
     slot->current.d_type = entry.type;
     return &slot->current;
 }

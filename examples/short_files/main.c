@@ -45,7 +45,7 @@ int main(void)
     nmfs_stat_t stat;
     uint8_t buffer[64];
     size_t bytes_read = 0u;
-    uint32_t position = 0u;
+    nmfs_size_t position = 0u;
     nmfs_status_t status;
     int result = 0;
 

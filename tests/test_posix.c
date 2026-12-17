@@ -175,11 +175,11 @@ static int test_file_io(void)
     /* Positions beyond EOF are legal, reads there return 0. */
     CHECK(posix_lseek(fd, 100, NMFS_SEEK_SET) == 100);
     CHECK(posix_read(fd, buffer, sizeof(buffer)) == 0);
-    CHECK(posix_lseek(fd, (nmfs_off_t)0xFFFFFFFFu, NMFS_SEEK_SET) == (nmfs_off_t)0xFFFFFFFFu);
+    CHECK(posix_lseek(fd, (nmfs_off_t)NMFS_SIZE_MAX, NMFS_SEEK_SET) == (nmfs_off_t)NMFS_SIZE_MAX);
     CHECK(posix_read(fd, buffer, sizeof(buffer)) == 0);
 
     CLEAR_ERRNO();
-    CHECK(posix_lseek(fd, (nmfs_off_t)0x100000000, NMFS_SEEK_SET) == -1);
+    CHECK(posix_lseek(fd, (nmfs_off_t)NMFS_SIZE_MAX + 1, NMFS_SEEK_SET) == -1);
     EXPECT_ERRNO(EINVAL);
     CLEAR_ERRNO();
     CHECK(posix_lseek(fd, -1, NMFS_SEEK_SET) == -1);

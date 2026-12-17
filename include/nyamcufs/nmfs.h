@@ -11,6 +11,43 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/*
+ * Width of the public runtime size/offset type nmfs_size_t.
+ *
+ * The on-image format always stores 32-bit fields. The runtime type only
+ * needs to cover images that can physically exist on the target, so 16-bit
+ * builds (AVR) limit images and files to 65535 bytes and use uint16_t
+ * offsets. This shrinks handles and avoids unnecessary 32/64-bit arithmetic
+ * on 8-bit MCUs.
+ *
+ * AUTO selects 16 when the target has 16-bit pointers (AVR) and 32 otherwise.
+ * Define NMFS_SIZE_BITS to 16 or 32 before including this header (or via the
+ * CMake option NYAMCUFS_SIZE_BITS) to override. The library and all users of
+ * this header must agree on the value.
+ */
+#ifndef NMFS_SIZE_BITS
+#  if defined(__AVR__) || (defined(UINTPTR_MAX) && (UINTPTR_MAX <= 0xFFFFu))
+#    define NMFS_SIZE_BITS 16
+#  else
+#    define NMFS_SIZE_BITS 32
+#  endif
+#endif
+
+#if NMFS_SIZE_BITS == 16
+typedef uint16_t nmfs_size_t;
+typedef int32_t nmfs_off_t;
+#define NMFS_SIZE_MAX 0xFFFFu
+#elif NMFS_SIZE_BITS == 32
+typedef uint32_t nmfs_size_t;
+typedef int64_t nmfs_off_t;
+#define NMFS_SIZE_MAX 0xFFFFFFFFu
+#else
+#error "NMFS_SIZE_BITS must be 16 or 32"
+#endif
+#if (NMFS_SIZE_BITS == 32) && defined(SIZE_MAX) && (SIZE_MAX <= 0xFFFFu)
+#error "NMFS_SIZE_BITS=32 requires size_t wider than 16 bits; use 16 on 8-bit targets"
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -71,7 +108,7 @@ typedef enum nmfs_type {
 
 /* Metadata returned by nmfs_path_stat(). */
 typedef struct nmfs_stat {
-    uint32_t size;    /* File length in bytes; zero for directories. */
+    nmfs_size_t size; /* File length in bytes; zero for directories. */
     nmfs_type_t type; /* NMFS_TYPE_FILE or NMFS_TYPE_DIRECTORY. */
 } nmfs_stat_t;
 
@@ -82,7 +119,7 @@ typedef struct nmfs_stat {
  */
 typedef struct nmfs_dirent {
     const char *name;
-    uint32_t size;
+    nmfs_size_t size;
     nmfs_type_t type;
 } nmfs_dirent_t;
 
@@ -92,9 +129,9 @@ typedef struct nmfs_dirent {
  */
 typedef struct nmfs_fs {
     const uint8_t *image;
-    uint32_t image_size;
-    uint32_t root_dir_offset;
-    uint32_t header_size;
+    nmfs_size_t image_size;
+    nmfs_size_t root_dir_offset;
+    nmfs_size_t header_size;
 } nmfs_fs_t;
 
 /*
@@ -103,9 +140,9 @@ typedef struct nmfs_fs {
  */
 typedef struct nmfs_file {
     const nmfs_fs_t *fs;
-    uint32_t data_offset;
-    uint32_t size;
-    uint32_t position;
+    nmfs_size_t data_offset;
+    nmfs_size_t size;
+    nmfs_size_t position;
 } nmfs_file_t;
 
 /*
@@ -114,8 +151,8 @@ typedef struct nmfs_file {
  */
 typedef struct nmfs_dir {
     const nmfs_fs_t *fs;
-    uint32_t dir_offset;
-    uint32_t index;
+    nmfs_size_t dir_offset;
+    nmfs_size_t index;
 } nmfs_dir_t;
 
 /* Return a constant English description of a status code. */
@@ -156,17 +193,18 @@ nmfs_status_t nmfs_file_read(nmfs_file_t *file, void *buffer, size_t capacity, s
 
 /*
  * Move the file position. "offset" is relative to "whence" (NMFS_SEEK_SET,
- * NMFS_SEEK_CUR or NMFS_SEEK_END). Positions from 0 through UINT32_MAX are
+ * NMFS_SEEK_CUR or NMFS_SEEK_END). Positions from 0 through NMFS_SIZE_MAX are
  * accepted, including positions beyond end of file; a read there returns 0.
- * A negative resulting position returns NMFS_ERR_INVALID_ARGUMENT.
+ * A negative or out-of-range resulting position returns
+ * NMFS_ERR_INVALID_ARGUMENT.
  */
-nmfs_status_t nmfs_file_seek(nmfs_file_t *file, int64_t offset, int whence, uint32_t *new_position);
+nmfs_status_t nmfs_file_seek(nmfs_file_t *file, nmfs_off_t offset, int whence, nmfs_size_t *new_position);
 
 /* Store the current file position. */
-nmfs_status_t nmfs_file_tell(const nmfs_file_t *file, uint32_t *position);
+nmfs_status_t nmfs_file_tell(const nmfs_file_t *file, nmfs_size_t *position);
 
 /* Store the file length in bytes. */
-nmfs_status_t nmfs_file_size(const nmfs_file_t *file, uint32_t *size);
+nmfs_status_t nmfs_file_size(const nmfs_file_t *file, nmfs_size_t *size);
 
 /*
  * Open a directory for iteration. The iterator returns real entries in

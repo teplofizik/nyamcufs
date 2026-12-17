@@ -19,6 +19,15 @@ option(NYAMCUFS_BUILD_EXAMPLES "Build example programs" OFF)
 option(NYAMCUFS_BUILD_POSIX "Build the optional POSIX-style facade" ON)
 option(NYAMCUFS_POSIX_USE_ERRNO "Update errno from POSIX facade calls when POSIX errno constants exist" ON)
 
+set(NYAMCUFS_SIZE_BITS "AUTO" CACHE STRING
+  "Runtime size/offset type width (nmfs_size_t): AUTO (16 on AVR, 32 elsewhere), 16, or 32")
+string(TOUPPER "${NYAMCUFS_SIZE_BITS}" _nyamcufs_size_bits)
+if(NOT _nyamcufs_size_bits STREQUAL "AUTO" AND
+   NOT _nyamcufs_size_bits STREQUAL "16" AND
+   NOT _nyamcufs_size_bits STREQUAL "32")
+  message(FATAL_ERROR "NYAMCUFS_SIZE_BITS must be AUTO, 16, or 32")
+endif()
+
 set(NYAMCUFS_POSIX_PREFIX "nmfs_" CACHE STRING
   "Symbol prefix for POSIX facade names; set to an empty string for open/read/... symbols")
 set(NYAMCUFS_POSIX_MAX_FDS "8" CACHE STRING "Number of descriptors in the POSIX facade")
@@ -45,6 +54,10 @@ target_include_directories(nyamcufs
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
+if(NOT _nyamcufs_size_bits STREQUAL "AUTO")
+  # Public: the library and every consumer of nmfs.h must agree on nmfs_size_t.
+  target_compile_definitions(nyamcufs PUBLIC "NMFS_SIZE_BITS=${_nyamcufs_size_bits}")
+endif()
 # Do not use target_compile_features()/C_STANDARD here: some embedded
 # compilers (ARMCC 5, IAR) are not described by CMake's feature tables.
 if(MSVC)

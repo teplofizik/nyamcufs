@@ -50,9 +50,11 @@ extern "C" {
 #define NMFS_POSIX_JOIN(a, b) NMFS_POSIX_JOIN_INNER(a, b)
 #define NMFS_POSIX_NAME(name) NMFS_POSIX_JOIN(NMFS_POSIX_PREFIX, name)
 
-/* POSIX-like signed size and offset types used by this facade. */
-typedef int64_t nmfs_ssize_t;
-typedef int64_t nmfs_off_t;
+/*
+ * POSIX-like signed size and offset types. They follow nmfs_off_t from
+ * nmfs.h: int32_t on 16-bit nmfs_size_t builds (AVR), int64_t on 32-bit.
+ */
+typedef nmfs_off_t nmfs_ssize_t;
 
 /* Opaque directory stream backed by a static slot (no allocation). */
 typedef struct nmfs_posix_dir nmfs_posix_dir_t;
@@ -60,7 +62,7 @@ typedef struct nmfs_posix_dir nmfs_posix_dir_t;
 /* Entry returned by readdir(). d_name is NUL-terminated and valid until the next call. */
 typedef struct nmfs_posix_dirent {
     char d_name[NMFS_NAME_MAX + 1u];
-    uint32_t d_size;  /* File length in bytes; zero for directories and dot entries. */
+    nmfs_size_t d_size; /* File length in bytes; zero for directories and dot entries. */
     nmfs_type_t d_type;
 } nmfs_posix_dirent_t;
 

@@ -68,7 +68,7 @@ static int test_file_io()
     nmfs::Stat stat;
     char buffer[64];
     size_t bytes = 0u;
-    uint32_t value = 0u;
+    nmfs::Size value = 0u;
 
     CHECK(fs.mount(example_romfs_data) == nmfs::Status::ok);
 
@@ -104,6 +104,11 @@ static int test_file_io()
     CHECK(file.read(buffer, sizeof(buffer), bytes) == nmfs::Status::ok && bytes == 0u);
     CHECK(file.seek(-1, nmfs::SeekOrigin::set) == nmfs::Status::invalid_argument);
     CHECK(file.seek(-101, nmfs::SeekOrigin::current) == nmfs::Status::invalid_argument);
+    CHECK(file.seek(static_cast<nmfs::Offset>(NMFS_SIZE_MAX), nmfs::SeekOrigin::set, value) ==
+          nmfs::Status::ok);
+    CHECK(value == static_cast<nmfs::Size>(NMFS_SIZE_MAX));
+    CHECK(file.seek(static_cast<nmfs::Offset>(NMFS_SIZE_MAX) + 1, nmfs::SeekOrigin::set, value) ==
+          nmfs::Status::invalid_argument);
     CHECK(file.read(nullptr, 1u, bytes) == nmfs::Status::invalid_argument && bytes == 0u);
     CHECK(file.read(nullptr, 0u, bytes) == nmfs::Status::ok && bytes == 0u);
 

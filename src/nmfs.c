@@ -8,14 +8,16 @@
 #include "nyamcufs/nmfs.h"
 #include "nmfs_format.h"
 
-/* Compile-time configuration check (C89-compatible static assertion idiom). */
+/* Compile-time configuration checks (C89-compatible static assertion idiom). */
 typedef char nmfs_path_depth_must_be_positive[(NMFS_MAX_PATH_DEPTH >= 1) ? 1 : -1];
+typedef char nmfs_size_type_must_fit_size_t[(sizeof(nmfs_size_t) <= sizeof(size_t)) ? 1 : -1];
+typedef char nmfs_off_type_must_hold_size_type[(sizeof(nmfs_off_t) > sizeof(nmfs_size_t)) ? 1 : -1];
 
 /* Resolved node inside the image. */
 typedef struct nmfs_node {
-    uint32_t data_offset; /* File bytes or child directory block. */
-    uint32_t size;        /* File length; zero for directories. */
-    uint8_t type;         /* NMFS_FMT_TYPE_FILE or NMFS_FMT_TYPE_DIRECTORY. */
+    nmfs_size_t data_offset; /* File bytes or child directory block. */
+    nmfs_size_t size;        /* File length; zero for directories. */
+    uint8_t type;            /* NMFS_FMT_TYPE_FILE or NMFS_FMT_TYPE_DIRECTORY. */
 } nmfs_node_t;
 
 /* ------------------------------------------------------------------------- */
@@ -33,6 +35,27 @@ static uint32_t nmfs_load_u32(const uint8_t *p)
            ((uint32_t)p[1] << 8) |
            ((uint32_t)p[2] << 16) |
            ((uint32_t)p[3] << 24);
+}
+
+/*
+ * Convert an on-image 32-bit size/offset to the runtime type. On 16-bit
+ * builds anything above 65535 cannot be represented and marks the image as
+ * malformed for this target.
+ */
+static nmfs_status_t nmfs_decode_size(uint32_t raw, nmfs_size_t *value)
+{
+#if NMFS_SIZE_BITS == 16
+    if (raw > 0xFFFFu) {
+        return NMFS_ERR_BAD_IMAGE;
+    }
+#endif
+    *value = (nmfs_size_t)raw;
+    return NMFS_OK;
+}
+
+static nmfs_status_t nmfs_load_size(const uint8_t *p, nmfs_size_t *value)
+{
+    return nmfs_decode_size(nmfs_load_u32(p), value);
 }
 
 static void nmfs_fs_clear(nmfs_fs_t *fs)
@@ -66,29 +89,32 @@ static void nmfs_dir_clear(nmfs_dir_t *dir)
  * Validate a directory block header and return its entry count.
  * "entry_count" may be NULL.
  */
-static nmfs_status_t nmfs_dir_info(const nmfs_fs_t *fs, uint32_t dir_offset, uint32_t *entry_count)
+static nmfs_status_t nmfs_dir_info(const nmfs_fs_t *fs,
+                                   nmfs_size_t dir_offset,
+                                   nmfs_size_t *entry_count)
 {
-    uint32_t count;
+    uint32_t count_raw;
     uint32_t available;
 
     if (dir_offset < fs->header_size || dir_offset > fs->image_size) {
         return NMFS_ERR_BAD_IMAGE;
     }
-    if ((fs->image_size - dir_offset) < NMFS_FMT_DIR_HEADER_SIZE) {
+    if ((uint32_t)(fs->image_size - dir_offset) < NMFS_FMT_DIR_HEADER_SIZE) {
         return NMFS_ERR_BAD_IMAGE;
     }
     if (nmfs_load_u32(fs->image + dir_offset + NMFS_FMT_OFF_DIR_RESERVED) != 0u) {
         return NMFS_ERR_BAD_IMAGE;
     }
 
-    count = nmfs_load_u32(fs->image + dir_offset + NMFS_FMT_OFF_DIR_COUNT);
-    available = fs->image_size - dir_offset - NMFS_FMT_DIR_HEADER_SIZE;
-    if (count > (available / NMFS_FMT_ENTRY_SIZE)) {
+    count_raw = nmfs_load_u32(fs->image + dir_offset + NMFS_FMT_OFF_DIR_COUNT);
+    available = (uint32_t)fs->image_size - (uint32_t)dir_offset - NMFS_FMT_DIR_HEADER_SIZE;
+    if (count_raw > (available / NMFS_FMT_ENTRY_SIZE)) {
         return NMFS_ERR_BAD_IMAGE;
     }
 
     if (entry_count != NULL) {
-        *entry_count = count;
+        /* The table-size check above guarantees count_raw fits nmfs_size_t. */
+        *entry_count = (nmfs_size_t)count_raw;
     }
     return NMFS_OK;
 }
@@ -99,9 +125,9 @@ static nmfs_status_t nmfs_dir_info(const nmfs_fs_t *fs, uint32_t dir_offset, uin
  * inside the image. "name" and "length" are optional.
  */
 static nmfs_status_t nmfs_name_info(const nmfs_fs_t *fs,
-                                    uint32_t name_offset,
+                                    nmfs_size_t name_offset,
                                     const char **name,
-                                    uint32_t *length)
+                                    nmfs_size_t *length)
 {
     uint32_t available;
     uint32_t limit;
@@ -111,14 +137,14 @@ static nmfs_status_t nmfs_name_info(const nmfs_fs_t *fs,
         return NMFS_ERR_BAD_IMAGE;
     }
 
-    available = fs->image_size - name_offset;
+    available = (uint32_t)fs->image_size - (uint32_t)name_offset;
     limit = available;
     if (limit > (NMFS_NAME_MAX + 1u)) {
         limit = NMFS_NAME_MAX + 1u;
     }
 
     for (i = 0u; i < limit; ++i) {
-        uint8_t c = fs->image[name_offset + i];
+        uint8_t c = fs->image[name_offset + (nmfs_size_t)i];
         if (c == 0u) {
             if (i == 0u) {
                 return NMFS_ERR_BAD_IMAGE;
@@ -127,7 +153,7 @@ static nmfs_status_t nmfs_name_info(const nmfs_fs_t *fs,
                 *name = (const char *)(fs->image + name_offset);
             }
             if (length != NULL) {
-                *length = i;
+                *length = (nmfs_size_t)i;
             }
             return NMFS_OK;
         }
@@ -145,22 +171,24 @@ static nmfs_status_t nmfs_name_info(const nmfs_fs_t *fs,
  * validated the directory block and ensured index < entry_count.
  */
 static nmfs_status_t nmfs_read_entry(const nmfs_fs_t *fs,
-                                     uint32_t dir_offset,
-                                     uint32_t index,
+                                     nmfs_size_t dir_offset,
+                                     nmfs_size_t index,
                                      nmfs_node_t *node,
                                      const char **name,
-                                     uint32_t *name_length)
+                                     nmfs_size_t *name_length)
 {
     uint32_t entry_offset;
-    uint32_t name_offset;
-    uint32_t data_offset;
-    uint32_t size;
+    nmfs_size_t name_offset;
+    nmfs_size_t data_offset;
+    nmfs_size_t size;
     uint8_t type;
     const char *entry_name;
-    uint32_t entry_name_length;
+    nmfs_size_t entry_name_length;
     nmfs_status_t status;
 
-    entry_offset = dir_offset + NMFS_FMT_DIR_HEADER_SIZE + index * NMFS_FMT_ENTRY_SIZE;
+    /* Compute in uint32_t: 16-bit arithmetic could overflow on small targets. */
+    entry_offset = (uint32_t)dir_offset + NMFS_FMT_DIR_HEADER_SIZE +
+                   (uint32_t)index * NMFS_FMT_ENTRY_SIZE;
 
     if (fs->image[entry_offset + NMFS_FMT_OFF_ENTRY_RESERVED] != 0u ||
         fs->image[entry_offset + NMFS_FMT_OFF_ENTRY_RESERVED + 1u] != 0u ||
@@ -173,9 +201,18 @@ static nmfs_status_t nmfs_read_entry(const nmfs_fs_t *fs,
         return NMFS_ERR_BAD_IMAGE;
     }
 
-    name_offset = nmfs_load_u32(fs->image + entry_offset + NMFS_FMT_OFF_ENTRY_NAME);
-    data_offset = nmfs_load_u32(fs->image + entry_offset + NMFS_FMT_OFF_ENTRY_DATA);
-    size = nmfs_load_u32(fs->image + entry_offset + NMFS_FMT_OFF_ENTRY_SIZE);
+    status = nmfs_load_size(fs->image + entry_offset + NMFS_FMT_OFF_ENTRY_NAME, &name_offset);
+    if (status != NMFS_OK) {
+        return status;
+    }
+    status = nmfs_load_size(fs->image + entry_offset + NMFS_FMT_OFF_ENTRY_DATA, &data_offset);
+    if (status != NMFS_OK) {
+        return status;
+    }
+    status = nmfs_load_size(fs->image + entry_offset + NMFS_FMT_OFF_ENTRY_SIZE, &size);
+    if (status != NMFS_OK) {
+        return status;
+    }
 
     status = nmfs_name_info(fs, name_offset, &entry_name, &entry_name_length);
     if (status != NMFS_OK) {
@@ -183,8 +220,8 @@ static nmfs_status_t nmfs_read_entry(const nmfs_fs_t *fs,
     }
 
     /* "." and ".." are path syntax, never stored entries. */
-    if ((entry_name_length == 1u && entry_name[0] == '.') ||
-        (entry_name_length == 2u && entry_name[0] == '.' && entry_name[1] == '.')) {
+    if ((entry_name_length == (nmfs_size_t)1u && entry_name[0] == '.') ||
+        (entry_name_length == (nmfs_size_t)2u && entry_name[0] == '.' && entry_name[1] == '.')) {
         return NMFS_ERR_BAD_IMAGE;
     }
 
@@ -200,7 +237,7 @@ static nmfs_status_t nmfs_read_entry(const nmfs_fs_t *fs,
         if (data_offset < fs->header_size || data_offset > fs->image_size) {
             return NMFS_ERR_BAD_IMAGE;
         }
-        if (size > (fs->image_size - data_offset)) {
+        if (size > (nmfs_size_t)(fs->image_size - data_offset)) {
             return NMFS_ERR_BAD_IMAGE;
         }
     }
@@ -241,14 +278,14 @@ static int nmfs_name_compare(const char *name, const char *component, size_t com
  * reported as NMFS_ERR_BAD_IMAGE.
  */
 static nmfs_status_t nmfs_lookup(const nmfs_fs_t *fs,
-                                 uint32_t dir_offset,
+                                 nmfs_size_t dir_offset,
                                  const char *component,
                                  size_t component_length,
                                  nmfs_node_t *result)
 {
-    uint32_t count;
-    uint32_t low;
-    uint32_t high;
+    nmfs_size_t count;
+    nmfs_size_t low;
+    nmfs_size_t high;
     nmfs_status_t status;
 
     status = nmfs_dir_info(fs, dir_offset, &count);
@@ -259,10 +296,10 @@ static nmfs_status_t nmfs_lookup(const nmfs_fs_t *fs,
     low = 0u;
     high = count;
     while (low < high) {
-        uint32_t mid = low + ((high - low) / 2u);
-        nmfs_node_t node;
+        nmfs_size_t mid = (nmfs_size_t)(low + ((high - low) / 2u));
+        nmfs_node_t node = {0u, 0u, 0u};
         const char *name;
-        uint32_t name_length;
+        nmfs_size_t name_length;
         int cmp;
 
         status = nmfs_read_entry(fs, dir_offset, mid, &node, &name, &name_length);
@@ -272,7 +309,7 @@ static nmfs_status_t nmfs_lookup(const nmfs_fs_t *fs,
 
         cmp = nmfs_name_compare(name, component, component_length);
         if (cmp < 0) {
-            low = mid + 1u;
+            low = (nmfs_size_t)(mid + 1u);
         } else if (cmp > 0) {
             high = mid;
         } else {
@@ -287,8 +324,8 @@ static nmfs_status_t nmfs_lookup(const nmfs_fs_t *fs,
 /* Resolve a path to a node. Relative paths are resolved from the root. */
 static nmfs_status_t nmfs_resolve(const nmfs_fs_t *fs, const char *path, nmfs_node_t *result)
 {
-    uint32_t parent_stack[NMFS_MAX_PATH_DEPTH];
-    uint32_t depth = 0u;
+    nmfs_size_t parent_stack[NMFS_MAX_PATH_DEPTH];
+    size_t depth = 0u;
     nmfs_node_t current;
     const char *p;
 
@@ -359,7 +396,7 @@ static nmfs_status_t nmfs_resolve(const nmfs_fs_t *fs, const char *path, nmfs_no
                 return status;
             }
             if (next.type == NMFS_FMT_TYPE_DIRECTORY) {
-                if (depth >= (uint32_t)NMFS_MAX_PATH_DEPTH) {
+                if (depth >= (size_t)NMFS_MAX_PATH_DEPTH) {
                     return NMFS_ERR_PATH_TOO_DEEP;
                 }
                 parent_stack[depth] = current.data_offset;
@@ -392,7 +429,7 @@ static nmfs_status_t nmfs_file_check(const nmfs_file_t *file)
     if (file->data_offset < file->fs->header_size || file->data_offset > file->fs->image_size) {
         return NMFS_ERR_BAD_IMAGE;
     }
-    if (file->size > (file->fs->image_size - file->data_offset)) {
+    if (file->size > (nmfs_size_t)(file->fs->image_size - file->data_offset)) {
         return NMFS_ERR_BAD_IMAGE;
     }
     return NMFS_OK;
@@ -440,7 +477,7 @@ nmfs_status_t nmfs_fs_mount(nmfs_fs_t *fs, const void *image, size_t image_size)
     uint16_t version;
     uint16_t header_size;
     uint32_t stored_size;
-    uint32_t root_offset;
+    nmfs_size_t root_offset;
     nmfs_fs_t candidate;
     nmfs_status_t status;
 
@@ -452,8 +489,8 @@ nmfs_status_t nmfs_fs_mount(nmfs_fs_t *fs, const void *image, size_t image_size)
     if (image == NULL) {
         return NMFS_ERR_INVALID_ARGUMENT;
     }
-#if defined(SIZE_MAX) && (SIZE_MAX > 0xFFFFFFFFu)
-    if (image_size > (size_t)0xFFFFFFFFu) {
+#if defined(SIZE_MAX) && (SIZE_MAX > NMFS_SIZE_MAX)
+    if (image_size > (size_t)NMFS_SIZE_MAX) {
         return NMFS_ERR_BAD_IMAGE;
     }
 #endif
@@ -476,7 +513,8 @@ nmfs_status_t nmfs_fs_mount(nmfs_fs_t *fs, const void *image, size_t image_size)
     }
 
     header_size = nmfs_load_u16(bytes + NMFS_FMT_OFF_HEADER_SIZE);
-    if (header_size < (uint16_t)NMFS_FORMAT_HEADER_SIZE || (uint32_t)header_size > (uint32_t)image_size) {
+    if (header_size < (uint16_t)NMFS_FORMAT_HEADER_SIZE ||
+        (uint32_t)header_size > (uint32_t)image_size) {
         return NMFS_ERR_BAD_IMAGE;
     }
 
@@ -490,12 +528,15 @@ nmfs_status_t nmfs_fs_mount(nmfs_fs_t *fs, const void *image, size_t image_size)
         return NMFS_ERR_BAD_IMAGE;
     }
 
-    root_offset = nmfs_load_u32(bytes + NMFS_FMT_OFF_ROOT_DIR);
+    status = nmfs_load_size(bytes + NMFS_FMT_OFF_ROOT_DIR, &root_offset);
+    if (status != NMFS_OK) {
+        return status;
+    }
 
     candidate.image = bytes;
-    candidate.image_size = stored_size;
+    candidate.image_size = (nmfs_size_t)image_size;
     candidate.root_dir_offset = root_offset;
-    candidate.header_size = (uint32_t)header_size;
+    candidate.header_size = (nmfs_size_t)header_size;
 
     status = nmfs_dir_info(&candidate, root_offset, NULL);
     if (status != NMFS_OK) {
@@ -531,7 +572,7 @@ nmfs_status_t nmfs_path_stat(const nmfs_fs_t *fs, const char *path, nmfs_stat_t 
         return status;
     }
 
-    stat->size = (node.type == NMFS_FMT_TYPE_DIRECTORY) ? 0u : node.size;
+    stat->size = (node.type == NMFS_FMT_TYPE_DIRECTORY) ? (nmfs_size_t)0u : node.size;
     stat->type = (node.type == NMFS_FMT_TYPE_DIRECTORY) ? NMFS_TYPE_DIRECTORY : NMFS_TYPE_FILE;
     return NMFS_OK;
 }
@@ -579,9 +620,9 @@ nmfs_status_t nmfs_file_close(nmfs_file_t *file)
 
 nmfs_status_t nmfs_file_read(nmfs_file_t *file, void *buffer, size_t capacity, size_t *bytes_read)
 {
-    uint32_t remaining;
-    uint32_t count;
-    uint32_t i;
+    nmfs_size_t remaining;
+    nmfs_size_t count;
+    nmfs_size_t i;
     const uint8_t *source;
     uint8_t *destination;
     nmfs_status_t status;
@@ -603,11 +644,11 @@ nmfs_status_t nmfs_file_read(nmfs_file_t *file, void *buffer, size_t capacity, s
         return NMFS_OK;
     }
 
-    remaining = file->size - file->position;
+    remaining = (nmfs_size_t)(file->size - file->position);
     count = remaining;
-    /* Compare in uintmax_t: size_t may be narrower than uint32_t (e.g. AVR). */
-    if ((uintmax_t)capacity < (uintmax_t)remaining) {
-        count = (uint32_t)capacity;
+    /* The static assertion at the top guarantees size_t >= nmfs_size_t. */
+    if (capacity < (size_t)remaining) {
+        count = (nmfs_size_t)capacity;
     }
 
     source = file->fs->image + file->data_offset + file->position;
@@ -616,15 +657,16 @@ nmfs_status_t nmfs_file_read(nmfs_file_t *file, void *buffer, size_t capacity, s
         destination[i] = source[i];
     }
 
-    file->position += count;
+    file->position = (nmfs_size_t)(file->position + count);
     *bytes_read = (size_t)count;
     return NMFS_OK;
 }
 
-nmfs_status_t nmfs_file_seek(nmfs_file_t *file, int64_t offset, int whence, uint32_t *new_position)
+nmfs_status_t nmfs_file_seek(nmfs_file_t *file, nmfs_off_t offset, int whence, nmfs_size_t *new_position)
 {
-    int64_t base;
-    int64_t target;
+    nmfs_off_t base;
+    nmfs_off_t room;
+    nmfs_off_t target;
     nmfs_status_t status;
 
     if (new_position == NULL) {
@@ -641,17 +683,18 @@ nmfs_status_t nmfs_file_seek(nmfs_file_t *file, int64_t offset, int whence, uint
         base = 0;
         break;
     case NMFS_SEEK_CUR:
-        base = (int64_t)file->position;
+        base = (nmfs_off_t)file->position;
         break;
     case NMFS_SEEK_END:
-        base = (int64_t)file->size;
+        base = (nmfs_off_t)file->size;
         break;
     default:
         return NMFS_ERR_INVALID_ARGUMENT;
     }
 
     if (offset > 0) {
-        if ((uint64_t)offset > (uint64_t)(0xFFFFFFFFu - (uint32_t)base)) {
+        room = (nmfs_off_t)NMFS_SIZE_MAX - base;
+        if (offset > room) {
             return NMFS_ERR_INVALID_ARGUMENT;
         }
     } else if (offset < 0) {
@@ -661,12 +704,12 @@ nmfs_status_t nmfs_file_seek(nmfs_file_t *file, int64_t offset, int whence, uint
     }
 
     target = base + offset;
-    file->position = (uint32_t)target;
+    file->position = (nmfs_size_t)target;
     *new_position = file->position;
     return NMFS_OK;
 }
 
-nmfs_status_t nmfs_file_tell(const nmfs_file_t *file, uint32_t *position)
+nmfs_status_t nmfs_file_tell(const nmfs_file_t *file, nmfs_size_t *position)
 {
     nmfs_status_t status;
 
@@ -683,7 +726,7 @@ nmfs_status_t nmfs_file_tell(const nmfs_file_t *file, uint32_t *position)
     return NMFS_OK;
 }
 
-nmfs_status_t nmfs_file_size(const nmfs_file_t *file, uint32_t *size)
+nmfs_status_t nmfs_file_size(const nmfs_file_t *file, nmfs_size_t *size)
 {
     nmfs_status_t status;
 
@@ -735,10 +778,10 @@ nmfs_status_t nmfs_dir_open(const nmfs_fs_t *fs, nmfs_dir_t *dir, const char *pa
 
 nmfs_status_t nmfs_dir_read(nmfs_dir_t *dir, nmfs_dirent_t *entry)
 {
-    uint32_t count;
+    nmfs_size_t count;
     nmfs_node_t node;
     const char *name;
-    uint32_t name_length;
+    nmfs_size_t name_length;
     nmfs_status_t status;
 
     if (dir == NULL || entry == NULL) {
@@ -765,9 +808,9 @@ nmfs_status_t nmfs_dir_read(nmfs_dir_t *dir, nmfs_dirent_t *entry)
     }
 
     entry->name = name;
-    entry->size = (node.type == NMFS_FMT_TYPE_DIRECTORY) ? 0u : node.size;
+    entry->size = (node.type == NMFS_FMT_TYPE_DIRECTORY) ? (nmfs_size_t)0u : node.size;
     entry->type = (node.type == NMFS_FMT_TYPE_DIRECTORY) ? NMFS_TYPE_DIRECTORY : NMFS_TYPE_FILE;
-    dir->index += 1u;
+    dir->index = (nmfs_size_t)(dir->index + 1u);
     return NMFS_OK;
 }
 

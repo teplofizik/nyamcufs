@@ -68,6 +68,10 @@ static int test_mount_and_status(void)
     CHECK(fs.image == NULL);
     CHECK(nmfs_fs_mount(&fs, example_romfs_data, 10u) == NMFS_ERR_BAD_IMAGE);
     CHECK(fs.image == NULL);
+#if (SIZE_MAX > NMFS_SIZE_MAX)
+    CHECK(nmfs_fs_mount(&fs, example_romfs_data, (size_t)NMFS_SIZE_MAX + 1u) == NMFS_ERR_BAD_IMAGE);
+    CHECK(fs.image == NULL);
+#endif
     CHECK(nmfs_fs_mount(&fs, example_romfs_data, example_romfs_size) == NMFS_OK);
     CHECK(nmfs_file_open(&fs, &(nmfs_file_t){0}, "/hello.txt", NMFS_O_RDONLY) == NMFS_OK);
     CHECK(nmfs_fs_unmount(NULL) == NMFS_ERR_INVALID_ARGUMENT);
@@ -205,7 +209,7 @@ static int test_file_io(void)
     nmfs_file_t file;
     uint8_t buffer[64];
     size_t bytes;
-    uint32_t value;
+    nmfs_size_t value;
     size_t i;
 
     CHECK(nmfs_fs_mount(&fs, example_romfs_data, example_romfs_size) == NMFS_OK);
@@ -264,16 +268,16 @@ static int test_file_io(void)
     CHECK(nmfs_file_read(&file, buffer, sizeof(buffer), &bytes) == NMFS_OK && bytes == 0u);
     CHECK(nmfs_file_tell(&file, &value) == NMFS_OK && value == 100u);
 
-    CHECK(nmfs_file_seek(&file, 0x7FFFFFFF, NMFS_SEEK_SET, &value) == NMFS_OK && value == 0x7FFFFFFFu);
-    CHECK(nmfs_file_seek(&file, (int64_t)0xFFFFFFFFu, NMFS_SEEK_SET, &value) == NMFS_OK && value == 0xFFFFFFFFu);
-    CHECK(nmfs_file_seek(&file, (int64_t)0x100000000, NMFS_SEEK_SET, &value) == NMFS_ERR_INVALID_ARGUMENT);
+    CHECK(nmfs_file_seek(&file, (nmfs_off_t)NMFS_SIZE_MAX, NMFS_SEEK_SET, &value) == NMFS_OK);
+    CHECK(value == (nmfs_size_t)NMFS_SIZE_MAX);
+    CHECK(nmfs_file_seek(&file, (nmfs_off_t)NMFS_SIZE_MAX + 1, NMFS_SEEK_SET, &value) == NMFS_ERR_INVALID_ARGUMENT);
     CHECK(nmfs_file_seek(&file, -1, NMFS_SEEK_SET, &value) == NMFS_ERR_INVALID_ARGUMENT);
-    CHECK(nmfs_file_seek(&file, -((int64_t)0xFFFFFFFFu + 1), NMFS_SEEK_CUR, &value) == NMFS_ERR_INVALID_ARGUMENT);
-    CHECK(nmfs_file_seek(&file, (int64_t)0xFFFFFFFFu - 17, NMFS_SEEK_END, &value) == NMFS_OK);
-    CHECK(value == 0xFFFFFFFFu);
-    CHECK(nmfs_file_seek(&file, (int64_t)0xFFFFFFFFu - 16, NMFS_SEEK_END, &value) == NMFS_ERR_INVALID_ARGUMENT);
+    CHECK(nmfs_file_seek(&file, -((nmfs_off_t)NMFS_SIZE_MAX + 1), NMFS_SEEK_CUR, &value) == NMFS_ERR_INVALID_ARGUMENT);
+    CHECK(nmfs_file_seek(&file, (nmfs_off_t)NMFS_SIZE_MAX - 17, NMFS_SEEK_END, &value) == NMFS_OK);
+    CHECK(value == (nmfs_size_t)NMFS_SIZE_MAX);
+    CHECK(nmfs_file_seek(&file, (nmfs_off_t)NMFS_SIZE_MAX - 16, NMFS_SEEK_END, &value) == NMFS_ERR_INVALID_ARGUMENT);
     CHECK(nmfs_file_seek(&file, 0, 99, &value) == NMFS_ERR_INVALID_ARGUMENT);
-    CHECK(nmfs_file_tell(&file, &value) == NMFS_OK && value == 0xFFFFFFFFu);
+    CHECK(nmfs_file_tell(&file, &value) == NMFS_OK && value == (nmfs_size_t)NMFS_SIZE_MAX);
 
     CHECK(nmfs_file_seek(NULL, 0, NMFS_SEEK_SET, &value) == NMFS_ERR_INVALID_ARGUMENT);
     CHECK(nmfs_file_seek(&file, 0, NMFS_SEEK_SET, NULL) == NMFS_ERR_INVALID_ARGUMENT);
