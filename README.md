@@ -91,6 +91,13 @@ if (nmfs_file_open(&fs, &file, "/docs/readme.txt", NMFS_O_RDONLY) == NMFS_OK) {
 (void)nmfs_fs_unmount(&fs);
 ```
 
+If the image is produced by another tool and placed at a fixed flash address
+or linker section, no compile-time length is needed:
+`nmfs_fs_mount_blob(&fs, image)` takes the length from the image header
+(C++: `fs.mount_blob(image)`). The caller guarantees the complete blob is
+mapped; offsets and lengths inside it are still validated. See
+[fixed-address blobs](docs/usage.md#fixed-address-and-externally-generated-blobs).
+
 ## Quick start (C++)
 
 ```cpp
@@ -193,7 +200,7 @@ target_link_libraries(app PRIVATE NyaMcuFs::nyamcufs)
 include(FetchContent)
 FetchContent_Declare(NyaMcuFs
   GIT_REPOSITORY <repository-url>
-  GIT_TAG        v0.2.0
+  GIT_TAG        v0.3.0
   GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(NyaMcuFs)
@@ -273,7 +280,7 @@ CTest targets:
     enabled;
   - **Atmel Studio 7 AVR-GCC 5.4.0** (`avr-gcc`/`avr-g++`, ATmega328P,
     16-bit `size_t`, automatic 16-bit `nmfs_size_t`, freestanding C++ without
-    libstdc++ headers; the core is ~3.76 KiB at `-Os`);
+    libstdc++ headers; the core is ~3.9 KiB (3974 bytes) at `-Os`);
   - **MounRiver Studio II**: WCH GNU Arm Embedded 9.3.1, xPack RISC-V GCC
     8.2.0, RISC-V GCC 12.2.0, and RISC-V GCC 15.2.0 (`rv32imac`/`ilp32`,
     newlib POSIX `errno` enabled).
@@ -290,7 +297,7 @@ CTest targets:
 ## Versioning
 
 - Library and CMake package: Semantic Versioning 2.0.0; current version
-  `0.2.0`.
+  `0.3.0`.
 - On-image format: format version `1`, versioned separately.
 - Pre-1.0, minor releases may contain breaking API changes; patches remain
   compatible. The CMake package version file uses `SameMinorVersion` for this

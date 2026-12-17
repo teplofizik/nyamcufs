@@ -122,7 +122,8 @@ loaded into 16-bit runtime fields.
 | Function | Behavior |
 | --- | --- |
 | `nmfs_status_string(status)` | Constant English string for logging. Never returns `NULL`. |
-| `nmfs_fs_mount(fs, image, image_size)` | Validates the header and root directory block, initializes `fs`. `image` may have any alignment. On error `fs` is cleared. |
+| `nmfs_fs_mount(fs, image, image_size)` | Validates the header and root directory block, initializes `fs`. `image` may have any alignment. On error `fs` is cleared. Checks that `image_size` fits `nmfs_size_t` and equals the header's `image_size`. |
+| `nmfs_fs_mount_blob(fs, image)` | Header-driven mount for a complete self-describing blob placed at a fixed address/linker section: takes the length from the header's `image_size` instead of a separate argument. The caller must guarantee a complete 24-byte header and all bytes declared by it are mapped contiguously; truncation cannot be detected, but all offsets/lengths and the 16-bit size limit are still validated. |
 | `nmfs_fs_unmount(fs)` | Clears `fs`. Existing handles referring to it become `NMFS_ERR_NOT_MOUNTED`. |
 | `nmfs_path_stat(fs, path, stat)` | Resolves a path and returns type and length. |
 | `nmfs_file_open(fs, file, path, flags)` | Opens a regular file. `flags` must be `NMFS_O_RDONLY` (`0`); any other value returns `NMFS_ERR_READ_ONLY`. Opening a directory returns `NMFS_ERR_IS_DIRECTORY`. On error `file` is cleared. |
@@ -211,7 +212,10 @@ Key points:
 - `FileSystem::mount(const uint8_t (&image)[N])` is a convenience
   overload for complete arrays such as generated images. The generated header
   declares `extern const uint8_t <symbol>_data[N]`, so the array bound is
-  known. Use `mount(pointer, size)` for `void *` buffers or partial arrays.
+  known. Use `mount(pointer, size)` for `void *` buffers or partial arrays,
+  and `mount_blob(pointer)` when the image is a complete self-describing blob
+  at a fixed address whose length is not available as a value (see section
+  7).
 - `Directory::read(entry, has_entry)` returns `Status::ok` with
   `has_entry == false` at end of directory. Errors return a non-ok status and
   set `has_entry` to `false`.
@@ -446,7 +450,7 @@ toolchain files, in addition to full GCC/MSVC builds.
 include(FetchContent)
 FetchContent_Declare(NyaMcuFs
   GIT_REPOSITORY <repository-url>
-  GIT_TAG        v0.2.0
+  GIT_TAG        v0.3.0
   GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(NyaMcuFs)
@@ -534,6 +538,51 @@ Place the generated image array in non-volatile memory. A plain
 linker section attribute or an object-specific section option) so it is not
 copied at startup. The core does not require any particular alignment for the
 image.
+
+### Fixed-address and externally generated blobs
+
+The library does not require the C array produced by `nmfs_gen.py` or a
+compile-time known length. Any tool that emits a valid format-v1 binary
+(`nmfs_gen.py --raw` or another generator) can place the image in firmware
+at a fixed flash address, in a custom linker section, or append it with
+`objcopy`/`incbin`. In that case the size may only be known to the linker
+script, or stored in the image header itself.
+
+Three mounting options, in order of increasing independence:
+
+1. **Linker start/end symbols.** `objcopy -I binary` and many linker scripts
+   expose both ends of the blob:
+
+   ```c
+   extern const uint8_t _binary_romfs_bin_start[];
+   extern const uint8_t _binary_romfs_bin_end[];
+   (void)nmfs_fs_mount(&fs, _binary_romfs_bin_start,
+                       (size_t)(_binary_romfs_bin_end - _binary_romfs_bin_start));
+   ```
+
+2. **Compile-time array.** If the blob is included as a complete C array,
+   use `sizeof(array)` (or the C++ `fs.mount(array)` overload). The separate
+   `<symbol>_size` variable emitted by the generator is only a convenience.
+
+3. **Header-declared length.** If only the start address is available (for
+   example a fixed flash offset `const uint8_t *image = (const uint8_t *)0x08010000;`
+   or a single linker symbol), call:
+
+   ```c
+   nmfs_status_t status = nmfs_fs_mount_blob(&fs, image);
+   ```
+
+   `nmfs_fs_mount_blob(fs, image)` reads `image_size` from the 24-byte image
+   header and then applies the same structural validation as
+   `nmfs_fs_mount()`. The caller must guarantee that the complete header and
+   all bytes declared by it are mapped contiguously: unlike the two-argument
+   form, this function cannot detect that the actual allocation is shorter
+   than the header's declared size. All relative offsets and lengths, and on
+   16-bit builds the 65535-byte limit, are still checked. The C++ equivalent
+   is `fs.mount_blob(image)`.
+
+No separate `size` value has to be stored in firmware for option 3 beyond
+the `image_size` field already present in every image header.
 
 The embedded sections below were verified with the toolchains listed.
 Compilation was checked for the C core, POSIX facade, generated image source,
@@ -676,10 +725,10 @@ Notes for 8-bit AVR:
   1.67 KiB text with errno vs 1.43 KiB without, both 1.14 KiB static tables
   with default pools).
 - For reference, `src/nmfs.c` compiled with `-Os -mmcu=atmega328p` produces
-  about 3.76 KiB of code and no static RAM with the 16-bit runtime type
-  (versus about 4.9 KiB when it was fixed at 32-bit). The host test suite can
-  also be run with `-DNYAMCUFS_SIZE_BITS=16` to exercise the 16-bit runtime
-  type on a 64-bit host.
+  about 3.9 KiB (3974 bytes) of code and no static RAM with the 16-bit
+  runtime type (versus 4910 bytes when it was fixed at 32-bit). The host
+  test suite can also be run with `-DNYAMCUFS_SIZE_BITS=16` to exercise the
+  16-bit runtime type on a 64-bit host.
 
 ### MounRiver Studio II (WCH ARM and RISC-V)
 
@@ -762,7 +811,9 @@ example when the embedded firmware runs as a host test executable.
   `NMFS_POSIX_USE_ERRNO=0` and default pools. On AVR `-Os -mmcu=atmega328p`
   with automatic 16-bit sizes, `src/nmfs.c` is about 3.76 KiB of code and no
   static RAM. Enable `--gc-sections` to drop unused facade functions and
-  pools.
+  pools. The AVR core figure includes `nmfs_fs_mount_blob()`; builds that do
+  not need it can drop it with `-ffunction-sections` at compile time and
+  `--gc-sections` at link time (or link-time optimization).
 
 ## 9. Versioning and releases
 
