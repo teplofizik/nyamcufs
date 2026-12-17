@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
-GENERATOR_VERSION = "0.3.1"
+GENERATOR_VERSION = "0.4.0"
 
 FORMAT_VERSION = 1
 HEADER_SIZE = 24

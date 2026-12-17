@@ -45,8 +45,10 @@ may lay out the regions differently as long as all offsets in the image are
 valid and directory entries remain sorted. Offsets are always absolute from
 byte 0 of the image.
 
-All offsets are byte offsets. A record may start at any address; there is no
-padding or alignment between records.
+All offsets are byte offsets. A record may start at any address; the format
+does not require padding or alignment between records. A generator may still
+insert optional padding (for example `nmfs_gen.py --data-align N` aligns file
+data offsets); readers simply follow the recorded offsets and ignore padding.
 
 ### Integer encoding
 
@@ -185,7 +187,10 @@ pointers; the parent stack is only local state inside `nmfs_resolve()`.
    depth-first in sorted entry order.
 4. Emit names for all entries in directory-block order, each followed by
    one NUL byte.
-5. Emit non-empty file data in directory-block order.
+5. Emit file data in directory-block order. With `--data-align N` (N a power
+   of two, default 1), first advance the data cursor with zero bytes until it
+   is a multiple of N, for every file including empty files, then emit the
+   file bytes. Default N = 1 produces no padding.
 6. Fill the header's `image_size` and `root_dir_offset` (`24`) and validate
    that the total length is at most `0xFFFFFFFF`.
 
@@ -308,4 +313,5 @@ verifies every listed hash and table row.
 | Path nesting during lookup | `NMFS_MAX_PATH_DEPTH` (default 32) | compile-time setting |
 | Header size | >= 24 and <= image size | format version 1 |
 | Entry type | 1 (file) or 2 (directory) | format version 1 |
+| File data alignment | unaligned allowed; optional generator `--data-align N` | format / generator |
 | Permissions/users/timestamps | none | by design |

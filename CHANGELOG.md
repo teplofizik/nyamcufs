@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 The on-image format has a separate version documented in
 [docs/format.md](docs/format.md).
 
+## 0.4.0 - 2026-12-18
+
+### Added
+
+- Zero-copy access to immutable file bytes directly inside the mounted image
+  (no allocation, no copy, read-only pointers valid while the image is
+  mounted):
+  - `nmfs_path_data(fs, path, &data, &size)` resolves a regular file; a
+    directory returns `NMFS_ERR_IS_DIRECTORY`.
+  - `nmfs_file_data(file, &data, &size)` returns the complete file contents
+    for an open handle and leaves the current file position unchanged.
+  - Both set `*data = NULL`, `*size = 0` on error. Zero-length files return a
+    valid non-`NULL` pointer with size 0 that must not be dereferenced.
+  - C++ wrapper: `nmfs::FileSystem::data(path, bytes, size)` and
+    `nmfs::File::data(bytes, size)`.
+- Generator option `--data-align N` (power of two from 1 through 65536,
+  default 1): inserts zero padding before every file's data so `data_offset`
+  relative to the image start is a multiple of `N` (empty files receive an
+  aligned offset as well). Absolute alignment additionally requires the image
+  base to be `N`-byte aligned. The image format and default output are
+  unchanged; readers need no knowledge of the alignment.
+- Tests: C and C++ zero-copy success/error/empty-file/directory/position/
+  unmount cases; generator alignment checks for N = 2, 4, 8, 16, 64, 256,
+  invalid alignments, default-output stability, and the `--data-align` CLI.
+- Docs: zero-copy section (2.5), C/C++ API table updates, generator option
+  and alignment rules, format/generator layout note.
+
+### Changed
+
+- `nmfs_path_data()` is implemented as a thin wrapper over the regular file
+  open path, keeping one resolver and one validation path.
+- AVR footprint after adding zero-copy entry points: `src/nmfs.c` is 4242
+  bytes at `-Os -mmcu=atmega328p` (3974 bytes in 0.3.0, 4910 bytes before the
+  16-bit runtime type). Unused functions can be dropped with
+  `-ffunction-sections` plus `--gc-sections` (or LTO).
+- `arm-none-eabi-gcc` 13.2 `-Os` (`cortex-m0plus`) core is 2246 bytes; the
+  optional POSIX facade without errno is 925 bytes of code plus 1276 bytes of
+  static tables with default pools.
+
 ## 0.3.1 - 2026-12-17
 
 ### Added

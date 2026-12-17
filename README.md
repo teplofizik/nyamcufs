@@ -5,8 +5,10 @@ A small, portable, **read-only filesystem that lives in your application as
 web assets, fonts, lookup tables, and other files that are known at build
 time and should be served from flash/ROM without a writable filesystem.
 
-- **C core** (ISO C99): mount, path lookup, open/close, read, seek/tell,
-  file size, path stat, and directory iteration.
+- **C core** (ISO C99): mount (including header-driven `mount_blob`), path
+  lookup, open/close, read, seek/tell, file size, path stat, directory
+  iteration, and zero-copy access to file bytes (`nmfs_path_data`,
+  `nmfs_file_data`).
 - **Configurable runtime size type**: `nmfs_size_t` is 32-bit by default and
   automatically 16-bit on AVR/16-bit-pointer targets (`NMFS_SIZE_BITS`);
   the on-image format stays 32-bit and portable.
@@ -19,7 +21,8 @@ time and should be served from flash/ROM without a writable filesystem.
   prefix for bare-metal retargeting.
 - **Image generator** (`tools/nmfs_gen.py`, Python 3 standard library only):
   packs a directory tree into a deterministic byte image and emits
-  compilable C/C++ source.
+  compilable C/C++ source; `--data-align N` pads file data offsets to
+  2/4/8/... byte alignment for zero-copy casts and DMA.
 - **No permissions, users, timestamps, symlinks, or writes.** Directories and
   regular files only.
 - **No heap, no global mutable state in the core, no direct libc calls, no
@@ -210,7 +213,7 @@ target_link_libraries(app PRIVATE NyaMcuFs::nyamcufs)
 include(FetchContent)
 FetchContent_Declare(NyaMcuFs
   GIT_REPOSITORY <repository-url>
-  GIT_TAG        v0.3.1
+  GIT_TAG        v0.4.0
   GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(NyaMcuFs)
@@ -290,7 +293,7 @@ CTest targets:
     enabled;
   - **Atmel Studio 7 AVR-GCC 5.4.0** (`avr-gcc`/`avr-g++`, ATmega328P,
     16-bit `size_t`, automatic 16-bit `nmfs_size_t`, freestanding C++ without
-    libstdc++ headers; the core is ~3.9 KiB (3974 bytes) at `-Os`);
+    libstdc++ headers; the core is ~4.1 KiB (4242 bytes) at `-Os`);
   - **MounRiver Studio II**: WCH GNU Arm Embedded 9.3.1, xPack RISC-V GCC
     8.2.0, RISC-V GCC 12.2.0, and RISC-V GCC 15.2.0 (`rv32imac`/`ilp32`,
     newlib POSIX `errno` enabled).
@@ -307,7 +310,7 @@ CTest targets:
 ## Versioning
 
 - Library and CMake package: Semantic Versioning 2.0.0; current version
-  `0.3.1`.
+  `0.4.0`.
 - On-image format: format version `1`, versioned separately.
 - Pre-1.0, minor releases may contain breaking API changes; patches remain
   compatible. The CMake package version file uses `SameMinorVersion` for this

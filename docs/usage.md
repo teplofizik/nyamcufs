@@ -126,12 +126,14 @@ loaded into 16-bit runtime fields.
 | `nmfs_fs_mount_blob(fs, image)` | Header-driven mount for a complete self-describing blob placed at a fixed address/linker section: takes the length from the header's `image_size` instead of a separate argument. The caller must guarantee a complete 24-byte header and all bytes declared by it are mapped contiguously; truncation cannot be detected, but all offsets/lengths and the 16-bit size limit are still validated. |
 | `nmfs_fs_unmount(fs)` | Clears `fs`. Existing handles referring to it become `NMFS_ERR_NOT_MOUNTED`. |
 | `nmfs_path_stat(fs, path, stat)` | Resolves a path and returns type and length. |
+| `nmfs_path_data(fs, path, data, size)` | Resolves a regular file and returns a read-only pointer directly into the mounted image plus its size; no copy. A directory returns `NMFS_ERR_IS_DIRECTORY`. On error `*data = NULL`, `*size = 0`. |
 | `nmfs_file_open(fs, file, path, flags)` | Opens a regular file. `flags` must be `NMFS_O_RDONLY` (`0`); any other value returns `NMFS_ERR_READ_ONLY`. Opening a directory returns `NMFS_ERR_IS_DIRECTORY`. On error `file` is cleared. |
 | `nmfs_file_close(file)` | Clears a file handle. Closing an already cleared handle succeeds. |
 | `nmfs_file_read(file, buffer, capacity, bytes_read)` | Reads up to `capacity` bytes from the current position and advances it. `*bytes_read` is zeroed first. At or beyond EOF it returns `NMFS_OK` with 0 bytes. `buffer == NULL` is allowed only when `capacity == 0`. `capacity` and `*bytes_read` are `size_t`; on 16-bit builds a single call transfers at most 65535 bytes. |
 | `nmfs_file_seek(file, offset, whence, new_position)` | Moves the position using `NMFS_SEEK_SET`, `NMFS_SEEK_CUR`, or `NMFS_SEEK_END`. Positions `0..NMFS_SIZE_MAX` are valid, including positions past EOF; a read there returns 0. A negative or out-of-range result returns `NMFS_ERR_INVALID_ARGUMENT`. |
 | `nmfs_file_tell(file, position)` | Stores the current position. |
 | `nmfs_file_size(file, size)` | Stores the file length. |
+| `nmfs_file_data(file, data, size)` | Returns a read-only pointer directly into the mounted image plus the complete file length; no copy. The current file position is unchanged. On error `*data = NULL`, `*size = 0`. |
 | `nmfs_dir_open(fs, dir, path)` | Opens a directory for iteration. A file path returns `NMFS_ERR_NOT_DIRECTORY`. |
 | `nmfs_dir_read(dir, entry)` | Returns `NMFS_OK` and fills `entry`, or `NMFS_END_OF_DIRECTORY` when done. Only real entries are returned, sorted bytewise; `.` and `..` are not stored. |
 | `nmfs_dir_rewind(dir)` | Resets the iterator to the first entry. |
@@ -167,6 +169,47 @@ for an unmounted filesystem).
 | `NMFS_MAX_PATH_DEPTH` | `32` | Number of parent offsets kept on the resolver's local stack (`sizeof(nmfs_size_t) * value` bytes: 64 on AVR with 16-bit sizes, 128 on 32-bit builds). Override when compiling `src/nmfs.c` if deeper paths are required. |
 | `NMFS_NAME_MAX` | `255u` | Fixed format limit, not intended to be overridden. |
 | `NMFS_POSIX_*` | see section 4 | Configure only the optional POSIX facade. |
+
+### 2.5 Zero-copy access to file bytes
+
+For assets stored in flash/ROM it is often unnecessary (and expensive in RAM)
+to copy bytes through `nmfs_file_read()`. Two functions return pointers
+directly into the immutable image:
+
+```c
+const uint8_t *bytes = NULL;
+nmfs_size_t size = 0;
+
+/* By path: no open handle required. */
+if (nmfs_path_data(&fs, "/fonts/font.bin", &bytes, &size) == NMFS_OK) {
+    /* bytes[0..size-1] is valid while the image stays mounted. */
+}
+
+/* By open handle: always the complete file, current position is unchanged. */
+nmfs_file_t file;
+if (nmfs_file_open(&fs, &file, "/hello.txt", NMFS_O_RDONLY) == NMFS_OK) {
+    if (nmfs_file_data(&file, &bytes, &size) == NMFS_OK) {
+        /* size == 17, even if the file was partially read before. */
+    }
+}
+```
+
+Rules and caveats:
+
+- The returned memory is read-only (`const uint8_t *`) and points inside the
+  mounted image. It must not be modified or freed and is valid only while the
+  image is alive and mounted.
+- The functions do not allocate or copy and do not change any seek position.
+- A path to a directory returns `NMFS_ERR_IS_DIRECTORY`. For a zero-length
+  file `*size` is 0 and `*data` is a valid non-`NULL` pointer that must not be
+  dereferenced.
+- On error both output values are cleared (`*data = NULL`, `*size = 0`).
+- The data offset of an arbitrary file is not guaranteed to be aligned for
+  wider types or DMA. Use the generator's `--data-align N` option (see section
+  5) to place every file at an offset relative to the image start that is a
+  multiple of `N`; also ensure the image base itself is `N`-byte aligned if
+  absolute alignment is required. Casting `bytes` to `uint16_t *`, `uint32_t *`
+  or a DMA descriptor type requires checking both conditions.
 
 ## 3. C++ wrapper
 
@@ -219,6 +262,9 @@ Key points:
 - `Directory::read(entry, has_entry)` returns `Status::ok` with
   `has_entry == false` at end of directory. Errors return a non-ok status and
   set `has_entry` to `false`.
+- `fs.data(path, bytes, size)` and `file.data(bytes, size)` expose the
+  zero-copy access described in section 2.5. On error they return a non-ok
+  status and set `bytes = nullptr`, `size = 0`.
 - `File` and `Directory` are move-only. Moving transfers the open handle and
   clears the source. Destruction closes the handle if it is still open.
 - `FileSystem` is non-copyable. It must outlive any `File`/`Directory` opened
@@ -358,12 +404,14 @@ set `errno`; return values alone report failure.
 `tools/nmfs_gen.py` is a standalone Python 3 script (standard library only).
 
 ```text
-python tools/nmfs_gen.py <source-dir> -o <output.c> [--symbol NAME] [--raw FILE]
+python tools/nmfs_gen.py <source-dir> -o <output.c> [--symbol NAME] [--raw FILE] [--data-align N]
 
 options:
   -o, --output PATH   output .c/.cpp/.cc/.cxx source; matching .h is written next to it
   --symbol NAME       base C identifier, default nmfs_image
   --raw FILE          also write the raw binary image (useful for tests/debugging)
+  --data-align N      pad file data start offsets to a power-of-two alignment N
+                      (1..65536, default 1)
   --version           print generator version
 ```
 
@@ -372,6 +420,7 @@ Examples:
 ```bash
 python tools/nmfs_gen.py assets -o generated/romfs.c --symbol my_romfs
 python tools/nmfs_gen.py assets -o generated/romfs.c --symbol my_romfs --raw build/romfs.bin
+python tools/nmfs_gen.py assets -o generated/romfs.c --symbol my_romfs --data-align 4
 ```
 
 Generated files:
@@ -398,6 +447,14 @@ Generator rules:
   deterministic for the same tree and independent of absolute paths.
 - Empty files and empty directories are supported. Files' permissions and
   timestamps are ignored by design.
+- `--data-align N` inserts zero padding before each file's data so its
+  `data_offset` (relative to the start of the image) is a multiple of `N`.
+  `N` must be a power of two from 1 through 65536; the default is 1, which
+  produces the compact layout without padding. Empty files receive an aligned
+  offset as well. Absolute alignment additionally requires the image base to
+  be `N`-byte aligned. This is useful for zero-copy access (section 2.5), DMA,
+  or casting file data to wider types. It does not change the image format
+  version and the reader does not need to know the alignment.
 - The image limit is 4 GiB - 1; larger trees fail with an error.
 - Output parent directories are created as needed. Keep the output outside the
   packed source directory so a previous generation is not packed on the next
@@ -450,7 +507,7 @@ toolchain files, in addition to full GCC/MSVC builds.
 include(FetchContent)
 FetchContent_Declare(NyaMcuFs
   GIT_REPOSITORY <repository-url>
-  GIT_TAG        v0.3.1
+  GIT_TAG        v0.4.0
   GIT_SHALLOW    TRUE
 )
 FetchContent_MakeAvailable(NyaMcuFs)
@@ -583,6 +640,11 @@ Three mounting options, in order of increasing independence:
 
 No separate `size` value has to be stored in firmware for option 3 beyond
 the `image_size` field already present in every image header.
+
+For zero-copy access to files that will be cast to wider types or passed to
+DMA, generate the image with `--data-align 4` (or 2/8/...) and place the blob
+at an address aligned to the same boundary; then every file's `data_offset`
+and absolute address are aligned.
 
 A concrete raw blob is committed as `examples/short_files/romfs.bin`. Its
 human-readable description is
@@ -733,7 +795,7 @@ Notes for 8-bit AVR:
   1.67 KiB text with errno vs 1.43 KiB without, both 1.14 KiB static tables
   with default pools).
 - For reference, `src/nmfs.c` compiled with `-Os -mmcu=atmega328p` produces
-  about 3.9 KiB (3974 bytes) of code and no static RAM with the 16-bit
+  about 4.1 KiB (4242 bytes) of code and no static RAM with the 16-bit
   runtime type (versus 4910 bytes when it was fixed at 32-bit). The host
   test suite can also be run with `-DNYAMCUFS_SIZE_BITS=16` to exercise the
   16-bit runtime type on a 64-bit host.
@@ -813,15 +875,15 @@ example when the embedded firmware runs as a host test executable.
   `NMFS_SIZE_BITS=16`. The core seek API rejects targets outside
   `0..NMFS_SIZE_MAX`. The on-image format itself always has 32-bit fields.
 - Reference footprint (32-bit runtime type): `arm-none-eabi-gcc` 13.2 with
-  `-Os -mcpu=cortex-m0plus -mthumb -ffreestanding` produced about 1.99 KiB of
-  code and no static RAM for `src/nmfs.c`, and about 0.9 KiB of code, no
-  `.data`, and 1.25 KiB of `.bss` for `src/nmfs_posix.c` with
+  `-Os -mcpu=cortex-m0plus -mthumb -ffreestanding` produced 2246 bytes
+  (about 2.2 KiB) of code and no static RAM for `src/nmfs.c`, and 925 bytes of
+  code, no `.data`, and 1276 bytes of `.bss` for `src/nmfs_posix.c` with
   `NMFS_POSIX_USE_ERRNO=0` and default pools. On AVR `-Os -mmcu=atmega328p`
-  with automatic 16-bit sizes, `src/nmfs.c` is about 3.76 KiB of code and no
-  static RAM. Enable `--gc-sections` to drop unused facade functions and
-  pools. The AVR core figure includes `nmfs_fs_mount_blob()`; builds that do
-  not need it can drop it with `-ffunction-sections` at compile time and
-  `--gc-sections` at link time (or link-time optimization).
+  with automatic 16-bit sizes, `src/nmfs.c` is 4242 bytes (about 4.1 KiB) of
+  code and no static RAM. These figures include all entry points
+  (`nmfs_fs_mount_blob()`, zero-copy access, etc.); builds that do not use
+  some of them can drop unused functions with `-ffunction-sections` at
+  compile time and `--gc-sections` at link time (or link-time optimization).
 
 ## 9. Versioning and releases
 

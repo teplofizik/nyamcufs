@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 
 project(NyaMcuFs
-  VERSION 0.3.1
+  VERSION 0.4.0
   DESCRIPTION "Portable read-only filesystem in const data, with C and C++ APIs"
   LANGUAGES C
 )
