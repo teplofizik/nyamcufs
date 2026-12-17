@@ -79,6 +79,31 @@ def parse_image(image: bytes) -> dict:
     return parse_dir(root_offset)
 
 
+def file_data_offsets(image: bytes) -> dict:
+    """Independent parser returning {'/path': (data_offset, size)} for regular files."""
+    root_offset = struct.unpack_from("<I", image, 12)[0]
+    result = {}
+
+    def walk(offset: int, prefix: str) -> None:
+        count = struct.unpack_from("<I", image, offset)[0]
+        for index in range(count):
+            name_offset, data_offset, size, type_code = struct.unpack_from(
+                "<IIIB", image, offset + 8 + index * 16
+            )
+            end = image.find(b"\x00", name_offset)
+            name = image[name_offset:end].decode("utf-8")
+            path = prefix + "/" + name
+            if type_code == 2:
+                walk(data_offset, path)
+            elif type_code == 1:
+                result[path] = (data_offset, size)
+            else:
+                raise AssertionError("unknown entry type")
+
+    walk(root_offset, "")
+    return result
+
+
 class GeneratorTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = Path(tempfile.mkdtemp(prefix="nyamcufs-gen-"))
@@ -238,6 +263,88 @@ class GeneratorTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1)
         self.assertIn("not a directory", result.stderr)
+
+    def test_data_alignment(self) -> None:
+        (self.temp / "empty.txt").write_bytes(b"")
+        (self.temp / "a.txt").write_bytes(b"a")
+        (self.temp / "b.bin").write_bytes(b"12345")
+        sub = self.temp / "sub"
+        sub.mkdir()
+        (sub / "c.txt").write_bytes(b"abcdefg")
+        (sub / "zero.txt").write_bytes(b"")
+
+        unaligned = nmfs_gen.build_image(self.temp)
+        self.assertEqual(unaligned, nmfs_gen.build_image(self.temp, data_align=1))
+
+        for alignment in (2, 4, 8, 16, 64, 256):
+            image = nmfs_gen.build_image(self.temp, data_align=alignment)
+            tree = parse_image(image)
+            self.assertEqual(tree[b"a.txt"], ("file", b"a"))
+            self.assertEqual(tree[b"b.bin"], ("file", b"12345"))
+            self.assertEqual(tree[b"empty.txt"], ("file", b""))
+            self.assertEqual(tree[b"sub"][1][b"c.txt"], ("file", b"abcdefg"))
+            self.assertEqual(tree[b"sub"][1][b"zero.txt"], ("file", b""))
+
+            offsets = file_data_offsets(image)
+            self.assertEqual(set(offsets), {"/a.txt", "/b.bin", "/empty.txt", "/sub/c.txt", "/sub/zero.txt"})
+            for path, (offset, _size) in offsets.items():
+                self.assertEqual(offset % alignment, 0, "%s offset %d is not %d-aligned" % (path, offset, alignment))
+            self.assertGreaterEqual(len(image), len(unaligned))
+            for offset, size in offsets.values():
+                self.assertLessEqual(offset + size, len(image))
+
+        for invalid in (0, 3, 6, 100, 131072):
+            with self.assertRaises(nmfs_gen.GeneratorError):
+                nmfs_gen.build_image(self.temp, data_align=invalid)
+
+    def test_cli_data_align(self) -> None:
+        src = self.temp / "src"
+        src.mkdir()
+        (src / "x.txt").write_bytes(b"12345")
+        (src / "y.bin").write_bytes(b"ab")
+        output = self.temp / "out" / "aligned.c"
+        raw = self.temp / "out" / "aligned.bin"
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(TOOLS_DIR / "nmfs_gen.py"),
+                str(src),
+                "-o",
+                str(output),
+                "--raw",
+                str(raw),
+                "--data-align",
+                "16",
+            ],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        image = raw.read_bytes()
+        self.assertEqual(image, nmfs_gen.build_image(src, data_align=16))
+        self.assertEqual(parse_image(image)[b"x.txt"], ("file", b"12345"))
+        for path, (offset, _size) in file_data_offsets(image).items():
+            self.assertEqual(offset % 16, 0, path)
+
+        bad = subprocess.run(
+            [
+                sys.executable,
+                str(TOOLS_DIR / "nmfs_gen.py"),
+                str(src),
+                "-o",
+                str(output),
+                "--data-align",
+                "3",
+            ],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("power of two", bad.stderr)
 
     def test_committed_example_is_current(self) -> None:
         image = nmfs_gen.build_image(EXAMPLE_DIR / "assets")

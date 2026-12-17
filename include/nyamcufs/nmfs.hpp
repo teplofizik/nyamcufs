@@ -131,6 +131,17 @@ public:
         return status;
     }
 
+    /*
+     * Zero-copy access to a regular file's immutable bytes inside the image.
+     * On error bytes is set to nullptr and size to 0.
+     */
+    Status data(const char *path, const uint8_t *&bytes, Size &data_size) const noexcept
+    {
+        bytes = nullptr;
+        data_size = 0u;
+        return detail::to_status(nmfs_path_data(&fs_, path, &bytes, &data_size));
+    }
+
     Status open(const char *path, File &file) const noexcept;
     Status open_directory(const char *path, Directory &directory) const noexcept;
 
@@ -202,6 +213,17 @@ public:
     Status size(Size &file_size) const noexcept
     {
         return detail::to_status(nmfs_file_size(&file_, &file_size));
+    }
+
+    /*
+     * Zero-copy access to the complete file contents; the current position is
+     * unchanged. On error bytes is set to nullptr and size to 0.
+     */
+    Status data(const uint8_t *&bytes, Size &data_size) const noexcept
+    {
+        bytes = nullptr;
+        data_size = 0u;
+        return detail::to_status(nmfs_file_data(&file_, &bytes, &data_size));
     }
 
     Status stat(Stat &result) const noexcept

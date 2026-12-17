@@ -189,6 +189,17 @@ nmfs_status_t nmfs_fs_unmount(nmfs_fs_t *fs);
 nmfs_status_t nmfs_path_stat(const nmfs_fs_t *fs, const char *path, nmfs_stat_t *stat);
 
 /*
+ * Resolve a regular file and return a pointer to its bytes directly inside
+ * the mounted image without copying. The pointer is read-only, valid while
+ * the image is alive and mounted, and must not be freed or modified. A path
+ * to a directory returns NMFS_ERR_IS_DIRECTORY. For a zero-length file,
+ * *size is 0 and *data is a valid non-NULL pointer that must not be
+ * dereferenced. Both out pointers must be non-NULL. On error *data is NULL
+ * and *size is 0.
+ */
+nmfs_status_t nmfs_path_data(const nmfs_fs_t *fs, const char *path, const uint8_t **data, nmfs_size_t *size);
+
+/*
  * Open a file for reading. Only flags == NMFS_O_RDONLY is accepted.
  * Opening a directory returns NMFS_ERR_IS_DIRECTORY.
  * On failure the handle is cleared.
@@ -219,6 +230,17 @@ nmfs_status_t nmfs_file_tell(const nmfs_file_t *file, nmfs_size_t *position);
 
 /* Store the file length in bytes. */
 nmfs_status_t nmfs_file_size(const nmfs_file_t *file, nmfs_size_t *size);
+
+/*
+ * Return a pointer to the complete file contents directly inside the mounted
+ * image without copying. The current file position is not changed; the
+ * returned pointer always starts at byte 0 of the file. The pointer is
+ * read-only, valid while the image is alive and mounted, and must not be
+ * freed or modified. For a zero-length file, *size is 0 and *data is a valid
+ * non-NULL pointer that must not be dereferenced. Both out pointers must be
+ * non-NULL. On error *data is NULL and *size is 0.
+ */
+nmfs_status_t nmfs_file_data(const nmfs_file_t *file, const uint8_t **data, nmfs_size_t *size);
 
 /*
  * Open a directory for iteration. The iterator returns real entries in

@@ -632,6 +632,27 @@ nmfs_status_t nmfs_path_stat(const nmfs_fs_t *fs, const char *path, nmfs_stat_t 
     return NMFS_OK;
 }
 
+nmfs_status_t nmfs_path_data(const nmfs_fs_t *fs, const char *path, const uint8_t **data, nmfs_size_t *size)
+{
+    nmfs_file_t file;
+    nmfs_status_t status;
+
+    if (data == NULL || size == NULL) {
+        return NMFS_ERR_INVALID_ARGUMENT;
+    }
+    *data = NULL;
+    *size = 0u;
+
+    status = nmfs_file_open(fs, &file, path, NMFS_O_RDONLY);
+    if (status != NMFS_OK) {
+        return status;
+    }
+
+    *data = fs->image + file.data_offset;
+    *size = file.size;
+    return NMFS_OK;
+}
+
 nmfs_status_t nmfs_file_open(const nmfs_fs_t *fs, nmfs_file_t *file, const char *path, uint32_t flags)
 {
     nmfs_node_t node;
@@ -794,6 +815,26 @@ nmfs_status_t nmfs_file_size(const nmfs_file_t *file, nmfs_size_t *size)
         return status;
     }
 
+    *size = file->size;
+    return NMFS_OK;
+}
+
+nmfs_status_t nmfs_file_data(const nmfs_file_t *file, const uint8_t **data, nmfs_size_t *size)
+{
+    nmfs_status_t status;
+
+    if (data == NULL || size == NULL) {
+        return NMFS_ERR_INVALID_ARGUMENT;
+    }
+    *data = NULL;
+    *size = 0u;
+
+    status = nmfs_file_check(file);
+    if (status != NMFS_OK) {
+        return status;
+    }
+
+    *data = file->fs->image + file->data_offset;
     *size = file->size;
     return NMFS_OK;
 }

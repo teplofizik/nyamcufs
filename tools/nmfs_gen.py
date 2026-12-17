@@ -113,7 +113,21 @@ def _collect_directories(node: _Node, output: List[_Node]) -> None:
             _collect_directories(child, output)
 
 
-def _layout_image(root: _Node) -> bytes:
+def _validate_data_align(data_align: int) -> int:
+    if data_align < 1 or data_align > 65536 or (data_align & (data_align - 1)) != 0:
+        raise GeneratorError(
+            "data alignment must be a power of two between 1 and 65536: %r"
+            % (data_align,)
+        )
+    return data_align
+
+
+def _align_up(value: int, alignment: int) -> int:
+    return (value + alignment - 1) & ~(alignment - 1)
+
+
+def _layout_image(root: _Node, data_align: int = 1) -> bytes:
+    _validate_data_align(data_align)
     directories = [root]
     _collect_directories(root, directories)
 
@@ -129,10 +143,15 @@ def _layout_image(root: _Node) -> bytes:
             child.name_offset = cursor
             cursor += len(child.name) + 1
 
-    # 3. File data, in directory order and sorted entry order.
+    # 3. File data, in directory order and sorted entry order. With
+    # --data-align > 1, padding bytes are inserted before each file so its
+    # absolute offset is a multiple of data_align (assuming the image base is
+    # aligned too). Empty files do not consume data bytes but still get an
+    # aligned offset.
     for directory in directories:
         for child in directory.children:
             if not child.is_dir:
+                cursor = _align_up(cursor, data_align)
                 child.data_offset = cursor
                 cursor += len(child.data)
 
@@ -191,8 +210,14 @@ def _layout_image(root: _Node) -> bytes:
     return bytes(image)
 
 
-def build_image(source: Path) -> bytes:
-    """Build and return a format-version-1 image for the *source* directory."""
+def build_image(source: Path, data_align: int = 1) -> bytes:
+    """Build and return a format-version-1 image for the *source* directory.
+
+    data_align must be a power of two in 1..65536. It pads the start of each
+    file's data so its offset relative to the image start is a multiple of
+    data_align (the image base must also be aligned for absolute alignment).
+    """
+    _validate_data_align(data_align)
     root_path = Path(source)
     if not root_path.is_dir():
         raise GeneratorError("source is not a directory: %s" % (root_path,))
@@ -200,7 +225,7 @@ def build_image(source: Path) -> bytes:
         children = _scan_directory(root_path)
     except OSError as exc:
         raise GeneratorError("cannot read directory %s: %s" % (root_path, exc)) from exc
-    return _layout_image(_Node(name=b"", is_dir=True, children=children))
+    return _layout_image(_Node(name=b"", is_dir=True, children=children), data_align)
 
 
 def validate_symbol(symbol: str) -> str:
@@ -274,6 +299,7 @@ def generate(
     output: Path,
     symbol: str = "nmfs_image",
     raw: Optional[Path] = None,
+    data_align: int = 1,
 ) -> Tuple[Path, Path, bytes]:
     """Generate <output> and a matching .h file. Returns (source, header, image)."""
     validate_symbol(symbol)
@@ -283,7 +309,7 @@ def generate(
             "output must have a .c, .cpp, .cc, or .cxx extension: %s" % (output,)
         )
 
-    image = build_image(source)
+    image = build_image(source, data_align=data_align)
     header = output.with_suffix(".h")
     source_text = render_source(image, symbol, header.name)
     header_text = render_header(len(image), symbol)
@@ -320,6 +346,13 @@ def _build_parser() -> argparse.ArgumentParser:
         help="optional path to also write the raw binary image",
     )
     parser.add_argument(
+        "--data-align",
+        type=int,
+        default=1,
+        metavar="N",
+        help="pad file data start offsets to a power-of-two alignment N (1..65536, default: 1)",
+    )
+    parser.add_argument(
         "--version",
         action="version",
         version="%(prog)s " + GENERATOR_VERSION,
@@ -336,6 +369,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             output=args.output,
             symbol=args.symbol,
             raw=args.raw,
+            data_align=args.data_align,
         )
     except (GeneratorError, OSError) as exc:
         print("nmfs_gen.py: error: %s" % (exc,), file=sys.stderr)

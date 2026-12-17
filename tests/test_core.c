@@ -409,6 +409,123 @@ static int test_directory_iteration(void)
     return 0;
 }
 
+static int test_zero_copy_data(void)
+{
+    nmfs_fs_t fs;
+    nmfs_file_t file;
+    const uint8_t *data;
+    const uint8_t *file_data;
+    nmfs_size_t size;
+    nmfs_size_t file_size;
+    size_t bytes;
+    nmfs_size_t value;
+
+    CHECK(nmfs_fs_mount(&fs, example_romfs_data, example_romfs_size) == NMFS_OK);
+
+    data = NULL;
+    size = 123u;
+    CHECK(nmfs_path_data(NULL, "/hello.txt", &data, &size) == NMFS_ERR_INVALID_ARGUMENT);
+    CHECK(data == NULL && size == 0u);
+    CHECK(nmfs_path_data(&fs, "/hello.txt", NULL, &size) == NMFS_ERR_INVALID_ARGUMENT);
+    CHECK(nmfs_path_data(&fs, "/hello.txt", &data, NULL) == NMFS_ERR_INVALID_ARGUMENT);
+
+    data = (const uint8_t *)1;
+    size = 99u;
+    CHECK(nmfs_path_data(&fs, NULL, &data, &size) == NMFS_ERR_INVALID_ARGUMENT);
+    CHECK(data == NULL && size == 0u);
+    data = (const uint8_t *)1;
+    size = 99u;
+    CHECK(nmfs_path_data(&fs, "/missing", &data, &size) == NMFS_ERR_NOT_FOUND);
+    CHECK(data == NULL && size == 0u);
+    data = (const uint8_t *)1;
+    size = 99u;
+    CHECK(nmfs_path_data(&fs, "/", &data, &size) == NMFS_ERR_IS_DIRECTORY);
+    CHECK(data == NULL && size == 0u);
+    data = (const uint8_t *)1;
+    size = 99u;
+    CHECK(nmfs_path_data(&fs, "/docs", &data, &size) == NMFS_ERR_IS_DIRECTORY);
+    CHECK(data == NULL && size == 0u);
+    data = (const uint8_t *)1;
+    size = 99u;
+    CHECK(nmfs_path_data(&fs, "/hello.txt/", &data, &size) == NMFS_ERR_NOT_DIRECTORY);
+    CHECK(data == NULL && size == 0u);
+
+    CHECK(nmfs_path_data(&fs, "/hello.txt", &data, &size) == NMFS_OK);
+    CHECK(data != NULL && size == 17u);
+    CHECK(memcmp(data, "Hello, NyaMcuFs!\n", 17u) == 0);
+    CHECK(data >= fs.image && (data + size) <= (fs.image + fs.image_size));
+
+    {
+        const uint8_t *other = NULL;
+        nmfs_size_t other_size = 0u;
+
+        CHECK(nmfs_path_data(&fs, "/empty.txt", &other, &other_size) == NMFS_OK);
+        CHECK(other != NULL && other_size == 0u);
+        CHECK(other >= fs.image && other <= (fs.image + fs.image_size));
+
+        CHECK(nmfs_path_data(&fs, "/docs/readme.txt", &other, &other_size) == NMFS_OK);
+        CHECK(other != NULL && other_size == 11u);
+        CHECK(memcmp(other, "Read-only!\n", 11u) == 0);
+
+        CHECK(nmfs_path_data(&fs, "/docs/notes/note.txt", &other, &other_size) == NMFS_OK);
+        CHECK(other != NULL && other_size == 4u);
+        CHECK(memcmp(other, "Ni!\n", 4u) == 0);
+    }
+
+    /* File handle access always returns the whole file and keeps the position. */
+    CHECK(nmfs_file_open(&fs, &file, "/hello.txt", NMFS_O_RDONLY) == NMFS_OK);
+    {
+        uint8_t prefix[5];
+        char rest[12];
+        CHECK(nmfs_file_read(&file, prefix, 5u, &bytes) == NMFS_OK && bytes == 5u);
+        CHECK(memcmp(prefix, "Hello", 5u) == 0);
+
+        file_data = NULL;
+        file_size = 0u;
+        CHECK(nmfs_file_data(&file, &file_data, &file_size) == NMFS_OK);
+        CHECK(file_data != NULL && file_size == 17u);
+        CHECK(file_data == data);
+        CHECK(memcmp(file_data, "Hello, NyaMcuFs!\n", 17u) == 0);
+        CHECK(nmfs_file_tell(&file, &value) == NMFS_OK && value == 5u);
+
+        CHECK(nmfs_file_data(NULL, &file_data, &file_size) == NMFS_ERR_INVALID_ARGUMENT);
+        CHECK(file_data == NULL && file_size == 0u);
+        CHECK(nmfs_file_data(&file, NULL, &file_size) == NMFS_ERR_INVALID_ARGUMENT);
+        CHECK(nmfs_file_data(&file, &file_data, NULL) == NMFS_ERR_INVALID_ARGUMENT);
+
+        CHECK(nmfs_file_read(&file, rest, 12u, &bytes) == NMFS_OK && bytes == 12u);
+        CHECK(memcmp(rest, ", NyaMcuFs!\n", 12u) == 0);
+    }
+    CHECK(nmfs_file_close(&file) == NMFS_OK);
+
+    file_data = (const uint8_t *)1;
+    file_size = 99u;
+    CHECK(nmfs_file_data(&file, &file_data, &file_size) == NMFS_ERR_INVALID_ARGUMENT);
+    CHECK(file_data == NULL && file_size == 0u);
+
+    CHECK(nmfs_file_open(&fs, &file, "/empty.txt", NMFS_O_RDONLY) == NMFS_OK);
+    file_data = NULL;
+    file_size = 99u;
+    CHECK(nmfs_file_data(&file, &file_data, &file_size) == NMFS_OK);
+    CHECK(file_data != NULL && file_size == 0u);
+    CHECK(file_data >= fs.image && file_data <= (fs.image + fs.image_size));
+    CHECK(nmfs_file_close(&file) == NMFS_OK);
+
+    /* Unmounting invalidates zero-copy access as well. */
+    CHECK(nmfs_file_open(&fs, &file, "/hello.txt", NMFS_O_RDONLY) == NMFS_OK);
+    CHECK(nmfs_fs_unmount(&fs) == NMFS_OK);
+    data = (const uint8_t *)1;
+    size = 99u;
+    CHECK(nmfs_path_data(&fs, "/hello.txt", &data, &size) == NMFS_ERR_NOT_MOUNTED);
+    CHECK(data == NULL && size == 0u);
+    file_data = (const uint8_t *)1;
+    file_size = 99u;
+    CHECK(nmfs_file_data(&file, &file_data, &file_size) == NMFS_ERR_NOT_MOUNTED);
+    CHECK(file_data == NULL && file_size == 0u);
+    CHECK(nmfs_file_close(&file) == NMFS_OK);
+    return 0;
+}
+
 static int test_corrupt_entries(void)
 {
     nmfs_fs_t fs;
@@ -568,6 +685,7 @@ int main(void)
     failures += test_paths();
     failures += test_file_io();
     failures += test_directory_iteration();
+    failures += test_zero_copy_data();
     failures += test_corrupt_entries();
     failures += test_path_depth_limit();
 

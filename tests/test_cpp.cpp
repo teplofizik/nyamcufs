@@ -54,6 +54,23 @@ static int test_mount_and_stat()
     CHECK(std::strcmp(nmfs::to_string(nmfs::Status::read_only), "filesystem is read-only") == 0);
     CHECK(nmfs::to_string(static_cast<nmfs::Status>(12345)) != nullptr);
 
+    /* Zero-copy path access. */
+    {
+        const uint8_t *bytes = nullptr;
+        nmfs::Size data_size = 0u;
+        CHECK(fs.data("/hello.txt", bytes, data_size) == nmfs::Status::ok);
+        CHECK(bytes != nullptr && data_size == 17u);
+        CHECK(std::memcmp(bytes, "Hello, NyaMcuFs!\n", 17u) == 0);
+        CHECK(fs.data("/empty.txt", bytes, data_size) == nmfs::Status::ok);
+        CHECK(bytes != nullptr && data_size == 0u);
+        CHECK(fs.data("/", bytes, data_size) == nmfs::Status::is_directory);
+        CHECK(bytes == nullptr && data_size == 0u);
+        CHECK(fs.data("/missing", bytes, data_size) == nmfs::Status::not_found);
+        CHECK(bytes == nullptr && data_size == 0u);
+        CHECK(fs.data(nullptr, bytes, data_size) == nmfs::Status::invalid_argument);
+        CHECK(bytes == nullptr && data_size == 0u);
+    }
+
     CHECK(fs.unmount() == nmfs::Status::ok);
     CHECK(!fs.is_mounted());
     CHECK(fs.stat("/", stat) == nmfs::Status::not_mounted);
@@ -76,6 +93,8 @@ static int test_file_io()
     char buffer[64];
     size_t bytes = 0u;
     nmfs::Size value = 0u;
+    const uint8_t *data_ptr = nullptr;
+    nmfs::Size data_size = 0u;
 
     CHECK(fs.mount(example_romfs_data) == nmfs::Status::ok);
 
@@ -101,6 +120,12 @@ static int test_file_io()
     CHECK(file.read(buffer, sizeof(buffer), bytes) == nmfs::Status::ok && bytes == 0u);
     CHECK(file.tell(value) == nmfs::Status::ok && value == 17u);
 
+    /* Zero-copy file access returns the whole file and leaves the position. */
+    CHECK(file.data(data_ptr, data_size) == nmfs::Status::ok);
+    CHECK(data_ptr != nullptr && data_size == 17u);
+    CHECK(std::memcmp(data_ptr, "Hello, NyaMcuFs!\n", 17u) == 0);
+    CHECK(file.tell(value) == nmfs::Status::ok && value == 17u);
+
     CHECK(file.seek(7, nmfs::SeekOrigin::set, value) == nmfs::Status::ok && value == 7u);
     CHECK(file.read(buffer, 3u, bytes) == nmfs::Status::ok && bytes == 3u);
     CHECK(std::memcmp(buffer, "Nya", 3u) == 0);
@@ -122,6 +147,8 @@ static int test_file_io()
     CHECK(file.close() == nmfs::Status::ok);
     CHECK(!file.is_open());
     CHECK(file.read(buffer, 1u, bytes) == nmfs::Status::invalid_argument && bytes == 0u);
+    CHECK(file.data(data_ptr, data_size) == nmfs::Status::invalid_argument);
+    CHECK(data_ptr == nullptr && data_size == 0u);
     CHECK(file.close() == nmfs::Status::ok);
 
     /* Move construction and assignment transfer ownership. */
